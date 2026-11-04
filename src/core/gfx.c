@@ -117,9 +117,8 @@ bool gfx_init(Gfx *g, const char *title) {
         return false;
     }
     SDL_WM_SetCaption(title, title);
-    /* Miyoo: draw straight to Onion's patched SDL surface (it handles the
-     * physically rotated panel in Flip). Never SDL_LockSurface across FillRect —
-     * that was the green-corruption bug. No extra backbuffer/rotate blit. */
+    /* Never SDL_LockSurface across FillRect — that was the green-corruption bug.
+     * Onion Flip does not correct panel mount for us; we rotate once at present. */
 #ifdef MIYOO
     g->screen = SDL_SetVideoMode(PP_W, PP_H, 32, SDL_SWSURFACE);
 #else
@@ -208,6 +207,56 @@ void gfx_begin(Gfx *g) {
     gfx_clip_clear(g);
 }
 
+#ifdef MIYOO
+/* One linear pass, one temp row — no second framebuffer. Panel is mounted 180°. */
+static void surface_rotate180_inplace(SDL_Surface *s) {
+    const int w = s->w;
+    const int h = s->h;
+    const int bpp = s->format->BytesPerPixel;
+    if (w != PP_W || h != PP_H || (bpp != 4 && bpp != 2)) return;
+
+    if (bpp == 4) {
+        static Uint32 tmp[PP_W];
+        const int stride = s->pitch >> 2;
+        Uint32 *base = (Uint32 *)s->pixels;
+        for (int y = 0; y < h / 2; y++) {
+            Uint32 *top = base + y * stride;
+            Uint32 *bot = base + (h - 1 - y) * stride;
+            for (int x = 0; x < w; x++) tmp[x] = top[w - 1 - x];
+            for (int x = 0; x < w; x++) top[x] = bot[w - 1 - x];
+            memcpy(bot, tmp, (size_t)w * 4);
+        }
+        if (h & 1) {
+            Uint32 *mid = base + (h / 2) * stride;
+            for (int x = 0; x < w / 2; x++) {
+                Uint32 t = mid[x];
+                mid[x] = mid[w - 1 - x];
+                mid[w - 1 - x] = t;
+            }
+        }
+    } else {
+        static Uint16 tmp16[PP_W];
+        const int stride = s->pitch >> 1;
+        Uint16 *base = (Uint16 *)s->pixels;
+        for (int y = 0; y < h / 2; y++) {
+            Uint16 *top = base + y * stride;
+            Uint16 *bot = base + (h - 1 - y) * stride;
+            for (int x = 0; x < w; x++) tmp16[x] = top[w - 1 - x];
+            for (int x = 0; x < w; x++) top[x] = bot[w - 1 - x];
+            memcpy(bot, tmp16, (size_t)w * 2);
+        }
+        if (h & 1) {
+            Uint16 *mid = base + (h / 2) * stride;
+            for (int x = 0; x < w / 2; x++) {
+                Uint16 t = mid[x];
+                mid[x] = mid[w - 1 - x];
+                mid[w - 1 - x] = t;
+            }
+        }
+    }
+}
+#endif
+
 void gfx_end(Gfx *g) {
     gfx_clip_clear(g);
     /* Darken every other row in-place so glyphs stay readable */
@@ -230,6 +279,9 @@ void gfx_end(Gfx *g) {
             }
         }
     }
+#ifdef MIYOO
+    surface_rotate180_inplace(g->screen);
+#endif
     SDL_Flip(g->screen);
 }
 
