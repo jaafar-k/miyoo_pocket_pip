@@ -1,0 +1,73 @@
+name: Build Miyoo / OnionOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  release:
+    types: [created]
+
+permissions:
+  contents: write
+
+jobs:
+  device:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Miyoo Mini toolchain
+        run: |
+          set -euo pipefail
+          curl -L --retry 3 -o /tmp/miyoomini-toolchain.tar.xz \
+            "https://github.com/shauninman/miyoomini-toolchain-buildroot/releases/download/v0.0.3/miyoomini-toolchain.tar.xz"
+          sudo tar -xJf /tmp/miyoomini-toolchain.tar.xz -C /opt
+          echo "/opt/miyoomini-toolchain/usr/bin" >> "$GITHUB_PATH"
+
+      - name: Cross-compile PocketPip
+        run: |
+          set -euo pipefail
+          SYSROOT=/opt/miyoomini-toolchain/usr/arm-linux-gnueabihf/sysroot
+          mkdir -p dist/PocketPip/data/journal dist/PocketPip/data/notes
+          arm-linux-gnueabihf-gcc -std=c99 -Wall -O2 -DMIYOO -Isrc \
+            -I"$SYSROOT/usr/include/SDL" \
+            src/main.c \
+            src/core/input.c src/core/theme.c src/core/gfx.c \
+            src/core/date_hijri.c src/core/hijri_events.c \
+            src/core/storage.c src/core/ui.c src/core/utf8.c \
+            src/core/arabic.c src/core/audio.c src/core/vkb.c src/core/app.c \
+            src/screens/screen_time.c src/screens/screen_cal.c \
+            src/screens/screen_journal.c src/screens/screen_notes.c \
+            src/screens/screen_calc.c src/screens/screen_system.c \
+            -o dist/PocketPip/PocketPip \
+            -L"$SYSROOT/usr/lib" -lSDL -lpthread -lm
+          chmod +x dist/PocketPip/PocketPip dist/PocketPip/launch.sh
+          file dist/PocketPip/PocketPip
+          arm-linux-gnueabihf-strip -s dist/PocketPip/PocketPip || true
+
+      - name: Package OnionOS App zip
+        run: |
+          set -euo pipefail
+          # Device package only — drop Windows desktop leftovers
+          rm -f dist/PocketPip/PocketPip.exe dist/PocketPip/SDL.dll
+          mkdir -p out
+          (cd dist && zip -r ../out/PocketPip-OnionOS.zip PocketPip)
+          ls -lh out/PocketPip-OnionOS.zip
+          unzip -l out/PocketPip-OnionOS.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PocketPip-OnionOS
+          path: out/PocketPip-OnionOS.zip
+          if-no-files-found: error
+
+      - name: Attach to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/PocketPip-OnionOS.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
