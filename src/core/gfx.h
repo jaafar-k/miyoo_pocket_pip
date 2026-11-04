@@ -5,8 +5,7 @@
 #include "theme.h"
 
 typedef struct {
-    SDL_Surface *screen; /* draw target (always a software surface on device) */
-    SDL_Surface *hw;     /* real video surface; NULL when screen is the window */
+    SDL_Surface *screen;
     ThemeColors colors;
     int scanlines;
     int font_scale; /* 1=small, 2=normal, 3=large */

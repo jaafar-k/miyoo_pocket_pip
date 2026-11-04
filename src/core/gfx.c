@@ -117,30 +117,18 @@ bool gfx_init(Gfx *g, const char *title) {
         return false;
     }
     SDL_WM_SetCaption(title, title);
+    /* Miyoo: draw straight to Onion's patched SDL surface (it handles the
+     * physically rotated panel in Flip). Never SDL_LockSurface across FillRect —
+     * that was the green-corruption bug. No extra backbuffer/rotate blit. */
 #ifdef MIYOO
-    /* Miyoo SDL corrupts if you draw/FillRect on the video surface while locked.
-     * ScummVM-style: HW frontbuffer + matching SW backbuffer, blit once per frame. */
-    g->hw = SDL_SetVideoMode(PP_W, PP_H, 32, SDL_HWSURFACE);
-    if (!g->hw) {
-        fprintf(stderr, "SDL_SetVideoMode: %s\n", SDL_GetError());
-        return false;
-    }
-    g->screen = SDL_CreateRGBSurface(SDL_SWSURFACE, PP_W, PP_H,
-                                     g->hw->format->BitsPerPixel,
-                                     g->hw->format->Rmask, g->hw->format->Gmask,
-                                     g->hw->format->Bmask, g->hw->format->Amask);
-    if (!g->screen) {
-        fprintf(stderr, "SDL_CreateRGBSurface: %s\n", SDL_GetError());
-        return false;
-    }
+    g->screen = SDL_SetVideoMode(PP_W, PP_H, 32, SDL_SWSURFACE);
 #else
-    g->hw = NULL;
     g->screen = SDL_SetVideoMode(PP_W, PP_H, 16, SDL_SWSURFACE);
+#endif
     if (!g->screen) {
         fprintf(stderr, "SDL_SetVideoMode: %s\n", SDL_GetError());
         return false;
     }
-#endif
     SDL_ShowCursor(SDL_DISABLE);
     g->font_scale = 1;
     g->font_face = 0;
@@ -149,11 +137,7 @@ bool gfx_init(Gfx *g, const char *title) {
 }
 
 void gfx_shutdown(Gfx *g) {
-    if (g->hw && g->screen && g->screen != g->hw) {
-        SDL_FreeSurface(g->screen);
-        g->screen = NULL;
-    }
-    g->hw = NULL;
+    (void)g;
     SDL_Quit();
 }
 
@@ -224,37 +208,6 @@ void gfx_begin(Gfx *g) {
     gfx_clip_clear(g);
 }
 
-#ifdef MIYOO
-/* Miyoo panel is mounted 180°; SW backbuffer must be rotated when presenting. */
-static void blit_rotate180(SDL_Surface *src, SDL_Surface *dst) {
-    int bpp = src->format->BytesPerPixel;
-    if (bpp != dst->format->BytesPerPixel || src->w != dst->w || src->h != dst->h) {
-        SDL_BlitSurface(src, NULL, dst, NULL);
-        return;
-    }
-    if (SDL_MUSTLOCK(src)) SDL_LockSurface(src);
-    if (SDL_MUSTLOCK(dst)) SDL_LockSurface(dst);
-    for (int y = 0; y < src->h; y++) {
-        Uint8 *srow = (Uint8 *)src->pixels + y * src->pitch;
-        Uint8 *drow = (Uint8 *)dst->pixels + (dst->h - 1 - y) * dst->pitch;
-        if (bpp == 4) {
-            const Uint32 *s = (const Uint32 *)srow;
-            Uint32 *d = (Uint32 *)drow;
-            for (int x = 0; x < src->w; x++) d[src->w - 1 - x] = s[x];
-        } else if (bpp == 2) {
-            const Uint16 *s = (const Uint16 *)srow;
-            Uint16 *d = (Uint16 *)drow;
-            for (int x = 0; x < src->w; x++) d[src->w - 1 - x] = s[x];
-        } else {
-            for (int x = 0; x < src->w; x++)
-                memcpy(drow + (src->w - 1 - x) * bpp, srow + x * bpp, (size_t)bpp);
-        }
-    }
-    if (SDL_MUSTLOCK(dst)) SDL_UnlockSurface(dst);
-    if (SDL_MUSTLOCK(src)) SDL_UnlockSurface(src);
-}
-#endif
-
 void gfx_end(Gfx *g) {
     gfx_clip_clear(g);
     /* Darken every other row in-place so glyphs stay readable */
@@ -277,16 +230,7 @@ void gfx_end(Gfx *g) {
             }
         }
     }
-    if (g->hw) {
-#ifdef MIYOO
-        blit_rotate180(g->screen, g->hw);
-#else
-        SDL_BlitSurface(g->screen, NULL, g->hw, NULL);
-#endif
-        SDL_Flip(g->hw);
-    } else {
-        SDL_Flip(g->screen);
-    }
+    SDL_Flip(g->screen);
 }
 
 void gfx_clear(Gfx *g, Uint32 color) {
