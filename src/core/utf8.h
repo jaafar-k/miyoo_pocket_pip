@@ -1,0 +1,25 @@
+#ifndef POCKETPIP_UTF8_H
+#define POCKETPIP_UTF8_H
+
+#include <stddef.h>
+
+/* Decode one codepoint; advances *s. Returns 0 on NUL/invalid (still advances 1 on invalid). */
+unsigned utf8_next(const char **s);
+
+/* Encode codepoint into out (max 4 bytes + NUL space). Returns bytes written, 0 on fail. */
+int utf8_put(char *out, size_t cap, unsigned cp);
+
+/* Byte length of one UTF-8 sequence at s (1..4), or 1 if invalid. */
+int utf8_seq_len(const char *s);
+
+/* Move cursor back one codepoint within [start, cur). Returns new cursor offset. */
+size_t utf8_prev_off(const char *start, size_t cur);
+
+/* Count Unicode codepoints (not bytes). */
+int utf8_count(const char *s);
+
+/* Copy up to max_cols codepoints (or until newline) into out.
+ * Returns pointer past consumed input. Newline is consumed but not copied. */
+const char *utf8_copy_line(const char *s, char *out, size_t out_cap, int max_cols);
+
+#endif

@@ -4,7 +4,7 @@
 #include "gfx.h"
 #include "input.h"
 
-#define UI_HEADER_H 36
+#define UI_HEADER_H 44
 #define UI_FOOTER_H 28
 #define UI_CONTENT_Y (UI_HEADER_H + 4)
 #define UI_CONTENT_H (PP_H - UI_HEADER_H - UI_FOOTER_H - 8)

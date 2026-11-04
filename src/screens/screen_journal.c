@@ -1,5 +1,6 @@
 #include "../core/app.h"
 #include "../core/ui.h"
+#include "../core/utf8.h"
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -159,66 +160,103 @@ static void update(App *app, Uint32 dt) {
         vkb_open(&app->vkb, "SEARCH JOURNAL", S.query, sizeof(S.query));
         was_vkb = true;
     }
-    if (input_repeat(&app->input, PP_KEY_UP)) S.scroll = ui_clamp(S.scroll - 1, 0, 200);
-    if (input_repeat(&app->input, PP_KEY_DOWN)) S.scroll++;
+    if (input_repeat(&app->input, PP_KEY_UP)) S.scroll = ui_clamp(S.scroll - 1, 0, 500);
+    if (input_repeat(&app->input, PP_KEY_DOWN)) S.scroll = ui_clamp(S.scroll + 1, 0, 500);
+}
+
+static int count_wrap_lines(Gfx *g, const char *text, int cols) {
+    if (!text || !text[0]) return 0;
+    int n = 0;
+    const char *p = text;
+    char line[256];
+    while (*p) {
+        p = utf8_copy_line(p, line, sizeof(line), cols);
+        n++;
+    }
+    return n;
 }
 
 static void draw(App *app) {
     Gfx *g = &app->gfx;
+    int lh = gfx_line_h(g);
     char title[64];
     snprintf(title, sizeof(title), "POCKETPIP // JOURNAL");
     ui_draw_chrome(g, title, app->tab, app->status_clock, app_tab_hints(app->tab));
 
-    gfx_panel(g, 24, 50, PP_W - 48, 380);
-    char head[80];
-    int hy, hm, hd;
-    gregorian_to_hijri(app->focus_date.y, app->focus_date.m, app->focus_date.d,
-                       app->settings.hijri_offset, &hy, &hm, &hd);
-    snprintf(head, sizeof(head), "%04d-%02d-%02d  |  %s %02d %04d AH%s",
+    const int px = 24, py = 50, pw = PP_W - 48, ph = 380;
+    gfx_panel(g, px, py, pw, ph);
+    int cx = px + 8, cy = py + 8, cw = pw - 16, ch = ph - 16;
+
+    int wd = date_weekday(app->focus_date.y, app->focus_date.m, app->focus_date.d);
+    char head[96];
+    snprintf(head, sizeof(head), "%s %04d-%02d-%02d%s",
+             date_weekday_name(wd),
              app->focus_date.y, app->focus_date.m, app->focus_date.d,
-             date_hijri_month_name(hm), hd, hy, S.dirty ? " *" : "");
-    gfx_text(g, 40, 64, head, g->colors.accent, 1);
+             S.dirty ? " *" : "");
+    gfx_text(g, cx, cy, head, g->colors.accent, 1);
+
+    int head_h = lh;
+    if (app->settings.hijri_enabled) {
+        int hy, hm, hd;
+        char hpart[96];
+        settings_gregorian_to_hijri(&app->settings, app->focus_date.y, app->focus_date.m, app->focus_date.d,
+                                   &hy, &hm, &hd);
+        date_format_hijri(hpart, sizeof(hpart), hy, hm, hd, app->settings.hijri_arabic);
+        /* One step smaller when possible; dim, right-aligned inside the panel. */
+        int saved = g->font_scale;
+        if (g->font_scale > 1) g->font_scale--;
+        int hlh = gfx_line_h(g);
+        gfx_text_line(g, cx, cy + lh + 2, cw, hpart, g->colors.dim, 1);
+        g->font_scale = saved;
+        head_h = lh + 2 + hlh;
+    }
+
+    int body_top = cy + head_h + 6;
+    int body_h = cy + ch - body_top;
+    if (body_h < lh) body_h = lh;
 
     if (S.search_mode) {
-        gfx_text(g, 40, 90, "SEARCH RESULTS", g->colors.dim, 1);
+        gfx_clip_set(g, cx, body_top, cw, body_h);
+        gfx_text(g, cx, body_top, "SEARCH RESULTS", g->colors.dim, 1);
         if (S.result_count == 0) {
-            gfx_text(g, 40, 120, S.query[0] ? "No matches." : "Enter a query.", g->colors.text, 1);
+            gfx_text(g, cx, body_top + lh + 4, S.query[0] ? "No matches." : "Enter a query.", g->colors.text, 1);
         } else {
-            for (int i = 0; i < S.result_count && i < 18; i++) {
-                ui_draw_list_item(g, 40, 110 + i * 16, PP_W - 100, S.results[i], i == S.result_sel);
+            int vis = body_h / lh;
+            if (vis < 1) vis = 1;
+            int start = S.result_sel - vis + 1;
+            if (start < 0) start = 0;
+            for (int i = start; i < S.result_count && i < start + vis; i++) {
+                ui_draw_list_item(g, cx, body_top + (i - start) * lh, cw - 8, S.results[i], i == S.result_sel);
             }
         }
+        gfx_clip_clear(g);
         return;
     }
 
-    /* word-wrap-ish line display */
-    int y = 90 - S.scroll * 12;
-    const char *p = S.text;
-    char line[76];
-    int li = 0;
-    int drawn = 0;
-    if (!p[0]) {
-        gfx_text(g, 40, 120, "(empty — press A to write)", g->colors.dim, 1);
+    int cols = gfx_text_cols(g, cw - 8, 1);
+    if (cols < 8) cols = 8;
+    if (!S.text[0]) {
+        gfx_text(g, cx, body_top + 8, "(empty — press A to write)", g->colors.dim, 1);
         return;
     }
-    while (*p && drawn < 40) {
-        if (*p == '\n' || li >= 70) {
-            line[li] = 0;
-            if (y >= 90 && y < 400) {
-                gfx_text(g, 40, y, line, g->colors.text, 1);
-                drawn++;
-            }
-            y += 12;
-            li = 0;
-            if (*p == '\n') p++;
-            continue;
-        }
-        line[li++] = *p++;
+
+    int nlines = count_wrap_lines(g, S.text, cols);
+    int vis = body_h / lh;
+    if (vis < 1) vis = 1;
+    int max_scroll = nlines > vis ? nlines - vis : 0;
+    S.scroll = ui_clamp(S.scroll, 0, max_scroll);
+
+    gfx_clip_set(g, cx, body_top, cw, body_h);
+    int y = body_top - S.scroll * lh;
+    const char *p = S.text;
+    char line[256];
+    while (*p) {
+        p = utf8_copy_line(p, line, sizeof(line), cols);
+        if (y + lh > body_top && y < body_top + body_h)
+            gfx_text_line(g, cx, y, cw - 4, line, g->colors.text, 1);
+        y += lh;
     }
-    if (li > 0 && drawn < 40) {
-        line[li] = 0;
-        if (y >= 90 && y < 400) gfx_text(g, 40, y, line, g->colors.text, 1);
-    }
+    gfx_clip_clear(g);
 }
 
 void screen_journal_register(ScreenFns *s) {

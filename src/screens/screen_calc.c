@@ -184,7 +184,7 @@ static void draw(App *app) {
 
     gfx_fill(g, 100, 75, PP_W - 200, 40, g->colors.bg);
     gfx_rect(g, 100, 75, PP_W - 200, 40, g->colors.border);
-    int dw = gfx_text_w(S.display, 2);
+    int dw = gfx_text_w(g, S.display, 2);
     gfx_text(g, 100 + (PP_W - 200) - dw - 12, 88, S.display, g->colors.accent, 2);
     if (S.op) {
         char ops[4] = { S.op, 0 };

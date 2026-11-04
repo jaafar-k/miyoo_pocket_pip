@@ -36,6 +36,8 @@
 #define PP_MAX_HISTORY 32
 #define PP_MAX_NOTES 128
 #define PP_MAX_SEARCH 64
+#define PP_MAX_GROUPS 16
+#define PP_MAX_GROUP_NAME 32
 
 typedef enum {
     TAB_TIME = 0,
@@ -60,9 +62,16 @@ typedef struct {
 
 typedef struct {
     ThemeId theme;
-    int hijri_offset; /* -3 .. +3 */
+    int hijri_enabled; /* 0=hide all Hijri UI/features, 1=on */
+    int hijri_offset; /* -3 .. +3 (AUTO mode only) */
+    int hijri_manual; /* 0=AUTO civil+offset, 1=MANUAL Y/M/D anchor */
+    int hijri_y, hijri_m, hijri_d; /* manual Hijri date for anchor day */
+    int hijri_anchor_y, hijri_anchor_m, hijri_anchor_d; /* Gregorian anchor */
+    int hijri_arabic; /* 0=English labels, 1=Arabic months/events */
     int scanlines;    /* 0/1 */
     int brightness;   /* 50..100 */
+    int font_size;    /* 1=small (default), 2=normal, 3=large */
+    int font_face;    /* 0=CRT, 1=Libron Latin + 29LT Adir Arabic */
 } Settings;
 
 #endif

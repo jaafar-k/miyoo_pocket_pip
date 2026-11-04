@@ -4,8 +4,14 @@
 typedef enum {
     SYS_THEME = 0,
     SYS_BRIGHT,
+    SYS_FONT,
+    SYS_FONT_FACE,
     SYS_SCAN,
-    SYS_HIJRI,
+    SYS_HIJRI_ENABLE,
+    SYS_HIJRI_LANG,
+    SYS_HIJRI_MODE,
+    SYS_HIJRI_OFFSET,
+    SYS_HIJRI_DATE,
     SYS_BATTERY,
     SYS_STORAGE,
     SYS_CONTROLS,
@@ -15,8 +21,15 @@ typedef enum {
 
 static struct {
     int sel;
+    int scroll;
+    int ctrl_scroll;
     bool show_controls;
+    bool edit_hijri;
+    int edit_field; /* 0=y 1=m 2=d */
+    int ey, em, ed;
 } S;
+
+static int hijri_on(const App *app) { return app->settings.hijri_enabled; }
 
 static void enter(App *app) {
     (void)app;
@@ -27,11 +40,51 @@ static void leave(App *app) {
     app_save_settings(app);
 }
 
+static void open_hijri_editor(App *app) {
+    DateYMD today = date_today();
+    settings_gregorian_to_hijri(&app->settings, today.y, today.m, today.d, &S.ey, &S.em, &S.ed);
+    S.edit_field = 0;
+    S.edit_hijri = true;
+}
+
+static void update_hijri_editor(App *app) {
+    int *slot = S.edit_field == 0 ? &S.ey : (S.edit_field == 1 ? &S.em : &S.ed);
+    int maxv = S.edit_field == 0 ? 1600 : (S.edit_field == 1 ? 12 : hijri_days_in_month(S.ey, S.em));
+    int minv = S.edit_field == 0 ? 1300 : 1;
+
+    if (input_repeat(&app->input, PP_KEY_LEFT)) S.edit_field = (S.edit_field + 2) % 3;
+    if (input_repeat(&app->input, PP_KEY_RIGHT)) S.edit_field = (S.edit_field + 1) % 3;
+    if (S.edit_field == 2) maxv = hijri_days_in_month(S.ey, S.em);
+
+    if (input_repeat(&app->input, PP_KEY_UP)) {
+        (*slot)++;
+        if (*slot > maxv) *slot = minv;
+    }
+    if (input_repeat(&app->input, PP_KEY_DOWN)) {
+        (*slot)--;
+        if (*slot < minv) *slot = maxv;
+    }
+    if (S.ed > hijri_days_in_month(S.ey, S.em)) S.ed = hijri_days_in_month(S.ey, S.em);
+
+    if (input_pressed(&app->input, PP_KEY_A) || input_pressed(&app->input, PP_KEY_START)) {
+        settings_set_manual_hijri(&app->settings, S.ey, S.em, S.ed);
+        app->settings.hijri_enabled = 1;
+        app_save_settings(app);
+        S.edit_hijri = false;
+    }
+    if (input_pressed(&app->input, PP_KEY_B)) S.edit_hijri = false;
+}
+
 static void update(App *app, Uint32 dt) {
     (void)dt;
+    if (S.edit_hijri) { update_hijri_editor(app); return; }
     if (S.show_controls) {
         if (input_pressed(&app->input, PP_KEY_B) || input_pressed(&app->input, PP_KEY_A))
             S.show_controls = false;
+        if (input_repeat(&app->input, PP_KEY_UP))
+            S.ctrl_scroll = ui_clamp(S.ctrl_scroll - 1, 0, 40);
+        if (input_repeat(&app->input, PP_KEY_DOWN))
+            S.ctrl_scroll = ui_clamp(S.ctrl_scroll + 1, 0, 40);
         return;
     }
     if (input_repeat(&app->input, PP_KEY_UP)) S.sel = (S.sel + SYS_COUNT - 1) % SYS_COUNT;
@@ -48,12 +101,33 @@ static void update(App *app, Uint32 dt) {
             app->settings.brightness = ui_clamp(app->settings.brightness + dir * 5, 50, 100);
             app_apply_theme(app);
             break;
+        case SYS_FONT:
+            app->settings.font_size = ui_clamp(app->settings.font_size + dir, 1, 3);
+            app_apply_theme(app);
+            break;
+        case SYS_FONT_FACE:
+            app->settings.font_face = app->settings.font_face ? 0 : 1;
+            app_apply_theme(app);
+            break;
         case SYS_SCAN:
             app->settings.scanlines = app->settings.scanlines ? 0 : 1;
             app_apply_theme(app);
             break;
-        case SYS_HIJRI:
-            app->settings.hijri_offset = ui_clamp(app->settings.hijri_offset + dir, -3, 3);
+        case SYS_HIJRI_ENABLE:
+            app->settings.hijri_enabled = app->settings.hijri_enabled ? 0 : 1;
+            break;
+        case SYS_HIJRI_LANG:
+            if (hijri_on(app))
+                app->settings.hijri_arabic = app->settings.hijri_arabic ? 0 : 1;
+            break;
+        case SYS_HIJRI_MODE:
+            if (!hijri_on(app)) break;
+            if (app->settings.hijri_manual) settings_clear_manual_hijri(&app->settings);
+            else { open_hijri_editor(app); return; }
+            break;
+        case SYS_HIJRI_OFFSET:
+            if (hijri_on(app) && !app->settings.hijri_manual)
+                app->settings.hijri_offset = ui_clamp(app->settings.hijri_offset + dir, -3, 3);
             break;
         default: break;
         }
@@ -61,19 +135,72 @@ static void update(App *app, Uint32 dt) {
     }
 
     if (input_pressed(&app->input, PP_KEY_A)) {
-        if (S.sel == SYS_CONTROLS) S.show_controls = true;
+        if (S.sel == SYS_CONTROLS) { S.show_controls = true; S.ctrl_scroll = 0; }
         if (S.sel == SYS_SCAN) {
             app->settings.scanlines = app->settings.scanlines ? 0 : 1;
             app_apply_theme(app);
             app_save_settings(app);
         }
+        if (S.sel == SYS_FONT) {
+            app->settings.font_size = app->settings.font_size % 3 + 1;
+            app_apply_theme(app);
+            app_save_settings(app);
+        }
+        if (S.sel == SYS_FONT_FACE) {
+            app->settings.font_face = app->settings.font_face ? 0 : 1;
+            app_apply_theme(app);
+            app_save_settings(app);
+        }
+        if (S.sel == SYS_HIJRI_ENABLE) {
+            app->settings.hijri_enabled = app->settings.hijri_enabled ? 0 : 1;
+            app_save_settings(app);
+        }
+        if (S.sel == SYS_HIJRI_LANG && hijri_on(app)) {
+            app->settings.hijri_arabic = app->settings.hijri_arabic ? 0 : 1;
+            app_save_settings(app);
+        }
+        if (S.sel == SYS_HIJRI_MODE && hijri_on(app)) {
+            if (app->settings.hijri_manual) settings_clear_manual_hijri(&app->settings);
+            else { open_hijri_editor(app); return; }
+            app_save_settings(app);
+        }
+        if (S.sel == SYS_HIJRI_DATE && hijri_on(app)) open_hijri_editor(app);
     }
+}
+
+static void draw_hijri_editor(App *app) {
+    Gfx *g = &app->gfx;
+    gfx_fill(g, 80, 140, PP_W - 160, 160, g->colors.panel);
+    gfx_rect(g, 80, 140, PP_W - 160, 160, g->colors.accent);
+    gfx_text_centered(g, PP_W / 2, 155, "SET HIJRI DATE (TODAY)", g->colors.accent, 1);
+    gfx_text_centered(g, PP_W / 2, 175, "Anchors today's Gregorian day", g->colors.dim, 1);
+
+    char yb[16], mb[16], db[16];
+    snprintf(yb, sizeof(yb), "%04d", S.ey);
+    snprintf(mb, sizeof(mb), "%02d", S.em);
+    snprintf(db, sizeof(db), "%02d", S.ed);
+    gfx_text(g, 160, 210, yb, S.edit_field == 0 ? g->colors.accent : g->colors.text, 2);
+    gfx_text(g, 280, 210, mb, S.edit_field == 1 ? g->colors.accent : g->colors.text, 2);
+    gfx_text(g, 360, 210, db, S.edit_field == 2 ? g->colors.accent : g->colors.text, 2);
+    gfx_text_centered(g, PP_W / 2, 255, "L/R FIELD  UP/DN ADJUST  A:SAVE  B:CANCEL", g->colors.dim, 1);
+    (void)app;
+}
+
+static void draw_section(Gfx *g, int x, int y, const char *title) {
+    gfx_text(g, x, y, title, g->colors.accent, 1);
+    gfx_hline(g, x, y + 12, PP_W - 100, g->colors.dim);
 }
 
 static void draw(App *app) {
     Gfx *g = &app->gfx;
+    int lh = gfx_line_h(g);
+    int gap = lh + 4;
     ui_draw_chrome(g, "POCKETPIP // SYSTEM", app->tab, app->status_clock, app_tab_hints(app->tab));
-    gfx_panel(g, 24, 50, PP_W - 48, 380);
+    const int px = 24, py = 54, pw = PP_W - 48, ph = 380;
+    gfx_panel(g, px, py, pw, ph);
+    int cx = px + 8, cy = py + 8, cw = pw - 16, ch = ph - 16;
+
+    if (S.edit_hijri) { draw_hijri_editor(app); return; }
 
     if (S.show_controls) {
         const char *lines[] = {
@@ -86,15 +213,26 @@ static void draw(App *app) {
             "X             Context (lap/jump/rename)",
             "Y             Alternate mode / clear",
             "START         Keyboard OK / search",
-            "SELECT        Delete confirm (notes)",
-            "L2 / R2       Calendar month prev/next",
+            "SELECT        Delete note / VKB EN↔AR",
+            "VKB           A:key X:space Y:del L2:shift",
+            "VKB           L1/R1:cursor  edges wrap",
+            "L2 / R2       Cal month / Notes pin+group",
             "MENU          Quit PocketPip",
             "",
             "DESKTOP KEYS: Z/X/A/S/Q/W/C/V arrows"
         };
-        for (int i = 0; i < (int)(sizeof(lines) / sizeof(lines[0])); i++) {
-            gfx_text(g, 60, 70 + i * 14, lines[i], i == 0 ? g->colors.accent : g->colors.text, 1);
+        int nlines = (int)(sizeof(lines) / sizeof(lines[0]));
+        int vis = ch / lh;
+        if (vis < 1) vis = 1;
+        int max_scroll = nlines > vis ? nlines - vis : 0;
+        S.ctrl_scroll = ui_clamp(S.ctrl_scroll, 0, max_scroll);
+        gfx_clip_set(g, cx, cy, cw, ch);
+        for (int i = 0; i < nlines; i++) {
+            int y = cy + (i - S.ctrl_scroll) * lh;
+            if (y + lh <= cy || y >= cy + ch) continue;
+            gfx_text(g, cx + 8, y, lines[i], i == 0 ? g->colors.accent : g->colors.text, 1);
         }
+        gfx_clip_clear(g);
         return;
     }
 
@@ -103,31 +241,104 @@ static void draw(App *app) {
     long free_mb = -1, total_mb = -1;
     storage_free_mb(app->storage.data, &free_mb, &total_mb);
 
-    char theme_v[32], bright_v[32], scan_v[16], hijri_v[16], bat_v[32], stor_v[48];
+    char theme_v[32], bright_v[32], font_v[16], face_v[16], scan_v[16];
+    char en_v[8], lang_v[12], mode_v[16], offset_v[24], date_v[64], bat_v[32], stor_v[48];
+    int ar = app->settings.hijri_arabic;
     snprintf(theme_v, sizeof(theme_v), "%s", theme_name(app->settings.theme));
     snprintf(bright_v, sizeof(bright_v), "%d%%", app->settings.brightness);
+    snprintf(font_v, sizeof(font_v), "%s",
+             app->settings.font_size >= 3 ? "LARGE" :
+             (app->settings.font_size == 2 ? "NORMAL" : "SMALL"));
+    snprintf(face_v, sizeof(face_v), "%s",
+             app->settings.font_face ? "LIBRON" : "CRT");
     snprintf(scan_v, sizeof(scan_v), "%s", app->settings.scanlines ? "ON" : "OFF");
-    snprintf(hijri_v, sizeof(hijri_v), "%+d day", app->settings.hijri_offset);
+    snprintf(en_v, sizeof(en_v), "%s", hijri_on(app) ? "ON" : "OFF");
+    if (!hijri_on(app)) {
+        snprintf(lang_v, sizeof(lang_v), "-");
+        snprintf(mode_v, sizeof(mode_v), "-");
+        snprintf(offset_v, sizeof(offset_v), "-");
+        snprintf(date_v, sizeof(date_v), "-");
+    } else {
+        DateYMD today = date_today();
+        int thy, thm, thd;
+        settings_gregorian_to_hijri(&app->settings, today.y, today.m, today.d, &thy, &thm, &thd);
+        snprintf(lang_v, sizeof(lang_v), "%s", ar ? "AR" : "EN");
+        snprintf(mode_v, sizeof(mode_v), "%s", app->settings.hijri_manual ? "MANUAL" : "AUTO");
+        if (app->settings.hijri_manual) snprintf(offset_v, sizeof(offset_v), "(auto only)");
+        else snprintf(offset_v, sizeof(offset_v), "%+d day", app->settings.hijri_offset);
+        date_format_hijri(date_v, sizeof(date_v), thy, thm, thd, ar);
+    }
     if (bat < 0) snprintf(bat_v, sizeof(bat_v), "N/A");
     else snprintf(bat_v, sizeof(bat_v), "%d%%%s", bat, charging ? " CHG" : "");
     if (free_mb < 0) snprintf(stor_v, sizeof(stor_v), "N/A");
     else snprintf(stor_v, sizeof(stor_v), "%ld / %ld MB free", free_mb, total_mb);
 
     const char *labels[SYS_COUNT] = {
-        "THEME", "BRIGHTNESS", "SCANLINES", "HIJRI OFFSET",
+        "THEME", "BRIGHTNESS", "FONT SIZE", "FONT FACE", "SCANLINES",
+        "ENABLED", "LANGUAGE", "MODE", "OFFSET", "DATE",
         "BATTERY", "STORAGE", "CONTROLS", "ABOUT"
     };
     const char *values[SYS_COUNT] = {
-        theme_v, bright_v, scan_v, hijri_v, bat_v, stor_v, "VIEW", "v1.0"
+        theme_v, bright_v, font_v, face_v, scan_v,
+        en_v, lang_v, mode_v, offset_v, date_v,
+        bat_v, stor_v, "VIEW", "v1.0"
     };
 
-    gfx_text(g, 48, 70, "SETTINGS", g->colors.accent, 1);
-    for (int i = 0; i < SYS_COUNT; i++) {
-        ui_draw_field(g, 48, 100 + i * 28, PP_W - 120, labels[i], values[i], i == S.sel);
-    }
+    /* Layout with category headers; map item -> content y (pre-scroll) */
+    int y = 0;
+    int item_y[SYS_COUNT];
+    int sec_y[3];
 
-    gfx_text(g, 48, 360, "RobCo Industries (TM) 64k RAM System", g->colors.dim, 1);
-    gfx_text(g, 48, 376, "Miyoo Mini / OnionOS personal terminal", g->colors.dim, 1);
+    sec_y[0] = y;
+    y += gap + 4;
+    for (int i = SYS_THEME; i <= SYS_SCAN; i++) {
+        item_y[i] = y;
+        y += gap;
+    }
+    y += 6;
+    sec_y[1] = y;
+    y += gap + 4;
+    for (int i = SYS_HIJRI_ENABLE; i <= SYS_HIJRI_DATE; i++) {
+        item_y[i] = y;
+        y += gap;
+    }
+    y += 6;
+    sec_y[2] = y;
+    y += gap + 4;
+    for (int i = SYS_BATTERY; i <= SYS_ABOUT; i++) {
+        item_y[i] = y;
+        y += gap;
+    }
+    int content_h = y;
+
+    /* Keep selection visible */
+    int sel_y = item_y[S.sel];
+    if (sel_y - S.scroll < 0) S.scroll = sel_y;
+    if (sel_y + gap - S.scroll > ch) S.scroll = sel_y + gap - ch;
+    if (S.scroll < 0) S.scroll = 0;
+    int max_scroll = content_h > ch ? content_h - ch : 0;
+    if (S.scroll > max_scroll) S.scroll = max_scroll;
+
+    gfx_clip_set(g, cx, cy, cw, ch);
+    draw_section(g, cx, cy + sec_y[0] - S.scroll, "-- DISPLAY --");
+    draw_section(g, cx, cy + sec_y[1] - S.scroll, "-- HIJRI --");
+    draw_section(g, cx, cy + sec_y[2] - S.scroll, "-- DEVICE --");
+
+    for (int i = 0; i < SYS_COUNT; i++) {
+        bool dim = (!hijri_on(app) && i >= SYS_HIJRI_LANG && i <= SYS_HIJRI_DATE);
+        Uint32 save_text = g->colors.text;
+        Uint32 save_dim = g->colors.dim;
+        if (dim) {
+            g->colors.text = g->colors.dim;
+            g->colors.dim = g->colors.shadow;
+        }
+        ui_draw_field(g, cx, cy + item_y[i] - S.scroll, cw - 8, labels[i], values[i], i == S.sel);
+        if (dim) {
+            g->colors.text = save_text;
+            g->colors.dim = save_dim;
+        }
+    }
+    gfx_clip_clear(g);
 }
 
 void screen_system_register(ScreenFns *s) {

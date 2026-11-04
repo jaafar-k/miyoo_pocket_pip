@@ -1,5 +1,7 @@
 #include "../core/app.h"
 #include "../core/ui.h"
+#include "../core/hijri_events.h"
+#include "../core/audio.h"
 
 typedef enum { TM_CLOCK = 0, TM_STOPWATCH, TM_COUNTDOWN } TimeMode;
 
@@ -14,10 +16,31 @@ static struct {
     /* countdown */
     int cd_h, cd_m, cd_s;
     int cd_edit; /* 0=h 1=m 2=s */
+    int cd_preset; /* 0=10m 1=30m 2=1h 3=custom */
     bool cd_running;
     Uint32 cd_left_ms;
     Uint32 cd_last;
 } S;
+
+static const struct { int h, m, s; const char *label; } CD_PRESETS[] = {
+    { 0, 10, 0, "10 MIN" },
+    { 0, 30, 0, "30 MIN" },
+    { 1,  0, 0, "1 HOUR" },
+};
+static const int CD_PRESET_COUNT = 3;
+
+static void apply_preset(int idx) {
+    if (idx < 0 || idx >= CD_PRESET_COUNT) return;
+    S.cd_preset = idx;
+    S.cd_h = CD_PRESETS[idx].h;
+    S.cd_m = CD_PRESETS[idx].m;
+    S.cd_s = CD_PRESETS[idx].s;
+    S.cd_edit = 1;
+}
+
+static void mark_custom(void) {
+    S.cd_preset = CD_PRESET_COUNT; /* custom */
+}
 
 static Uint32 sw_now(App *app) {
     if (!S.sw_running) return S.sw_acc;
@@ -39,7 +62,7 @@ static void format_ms(Uint32 ms, char *buf, size_t n) {
 static void enter(App *app) {
     (void)app;
     memset(&S, 0, sizeof(S));
-    S.cd_m = 5;
+    apply_preset(0); /* default 10 minutes */
 }
 
 static void leave(App *app) { (void)app; }
@@ -68,12 +91,16 @@ static void update_stopwatch(App *app) {
 
 static void update_countdown(App *app, Uint32 dt) {
     if (!S.cd_running) {
+        if (input_pressed(&app->input, PP_KEY_L2))
+            apply_preset((S.cd_preset + CD_PRESET_COUNT - 1) % CD_PRESET_COUNT);
+        if (input_pressed(&app->input, PP_KEY_R2))
+            apply_preset((S.cd_preset + 1) % CD_PRESET_COUNT);
         if (input_repeat(&app->input, PP_KEY_LEFT)) S.cd_edit = (S.cd_edit + 2) % 3;
         if (input_repeat(&app->input, PP_KEY_RIGHT)) S.cd_edit = (S.cd_edit + 1) % 3;
         int *slot = S.cd_edit == 0 ? &S.cd_h : (S.cd_edit == 1 ? &S.cd_m : &S.cd_s);
         int maxv = S.cd_edit == 0 ? 99 : 59;
-        if (input_repeat(&app->input, PP_KEY_UP)) *slot = (*slot + 1) % (maxv + 1);
-        if (input_repeat(&app->input, PP_KEY_DOWN)) *slot = (*slot + maxv) % (maxv + 1);
+        if (input_repeat(&app->input, PP_KEY_UP)) { *slot = (*slot + 1) % (maxv + 1); mark_custom(); }
+        if (input_repeat(&app->input, PP_KEY_DOWN)) { *slot = (*slot + maxv) % (maxv + 1); mark_custom(); }
         if (input_pressed(&app->input, PP_KEY_A)) {
             S.cd_left_ms = (Uint32)((S.cd_h * 3600 + S.cd_m * 60 + S.cd_s) * 1000);
             if (S.cd_left_ms > 0) {
@@ -82,7 +109,7 @@ static void update_countdown(App *app, Uint32 dt) {
             }
         }
         if (input_pressed(&app->input, PP_KEY_X)) {
-            S.cd_h = 0; S.cd_m = 5; S.cd_s = 0;
+            apply_preset(S.cd_preset < CD_PRESET_COUNT ? S.cd_preset : 0);
         }
     } else {
         Uint32 elapsed = app->ticks - S.cd_last;
@@ -90,7 +117,10 @@ static void update_countdown(App *app, Uint32 dt) {
         if (elapsed > S.cd_left_ms) S.cd_left_ms = 0;
         else S.cd_left_ms -= elapsed;
         (void)dt;
-        if (S.cd_left_ms == 0) S.cd_running = false;
+        if (S.cd_left_ms == 0) {
+            if (S.cd_running) audio_beep_done();
+            S.cd_running = false;
+        }
         if (input_pressed(&app->input, PP_KEY_A)) S.cd_running = false;
         if (input_pressed(&app->input, PP_KEY_B)) {
             S.cd_running = false;
@@ -112,22 +142,45 @@ static void draw_clock(App *app) {
     Gfx *g = &app->gfx;
     time_t t = time(NULL);
     struct tm *tm = localtime(&t);
-    char big[32], gline[64], hline[64];
-    snprintf(big, sizeof(big), "%02d:%02d:%02d", tm->tm_hour, tm->tm_min, tm->tm_sec);
+    char big[32], gline[64], hline[96];
+    date_format_time12(tm->tm_hour, tm->tm_min, tm->tm_sec, big, sizeof(big));
     DateYMD d = { tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday };
-    int hy, hm, hd;
-    gregorian_to_hijri(d.y, d.m, d.d, app->settings.hijri_offset, &hy, &hm, &hd);
-    snprintf(gline, sizeof(gline), "%s  %s %02d %s %04d",
+    snprintf(gline, sizeof(gline), "%s  %s %02d %04d",
              date_weekday_name(date_weekday(d.y, d.m, d.d)),
-             date_month_name(d.m), d.d, "GREGORIAN", d.y);
-    snprintf(hline, sizeof(hline), "%s %02d %s %04d AH  (offset %+d)",
-             date_hijri_month_name(hm), hd, "HIJRI", hy, app->settings.hijri_offset);
+             date_month_name(d.m), d.d, d.y);
 
-    gfx_panel(g, 40, 70, PP_W - 80, 200);
+    int nev = 0;
+    const HijriEvent *evs[4];
+    int ar = app->settings.hijri_arabic;
+    hline[0] = 0;
+    if (app->settings.hijri_enabled) {
+        int hy, hm, hd;
+        settings_gregorian_to_hijri(&app->settings, d.y, d.m, d.d, &hy, &hm, &hd);
+        date_format_hijri_ex(hline, sizeof(hline), hy, hm, hd, ar,
+                             !app->settings.hijri_manual, app->settings.hijri_offset);
+        nev = hijri_events_for_day(hm, hd, evs, 4);
+    }
+
+    int panel_h = 200;
+    if (hline[0]) panel_h = 228;
+    gfx_panel(g, 40, 70, PP_W - 80, panel_h);
     gfx_text_centered(g, PP_W / 2, 100, "ROBCO TIMEKEEPING", g->colors.dim, 1);
     gfx_text_centered(g, PP_W / 2, 140, big, g->colors.accent, 3);
     gfx_text_centered(g, PP_W / 2, 200, gline, g->colors.text, 1);
-    gfx_text_centered(g, PP_W / 2, 220, hline, g->colors.text, 1);
+    if (hline[0]) gfx_text_centered(g, PP_W / 2, 218, hline, g->colors.text, 1);
+
+    /* Events sit below the main clock panel */
+    if (nev > 0) {
+        int evy = 70 + panel_h + 16;
+        int lh = gfx_line_h(g);
+        for (int i = 0; i < nev && i < 3; i++) {
+            char eline[128];
+            snprintf(eline, sizeof(eline), "[%s] %s",
+                     hijri_event_kind_tag(evs[i]->kind, ar),
+                     hijri_event_name(evs[i], ar));
+            gfx_text_centered(g, PP_W / 2, evy + i * (lh + 2), eline, g->colors.accent, 1);
+        }
+    }
 }
 
 static void draw_stopwatch(App *app) {
@@ -151,7 +204,7 @@ static void draw_stopwatch(App *app) {
 
 static void draw_countdown(App *app) {
     Gfx *g = &app->gfx;
-    gfx_panel(g, 40, 70, PP_W - 80, 260);
+    gfx_panel(g, 40, 70, PP_W - 80, 300);
     gfx_text_centered(g, PP_W / 2, 90, "COUNTDOWN", g->colors.dim, 1);
     if (!S.cd_running) {
         char h[8], m[8], s[8];
@@ -159,12 +212,44 @@ static void draw_countdown(App *app) {
         snprintf(m, sizeof(m), "%02d", S.cd_m);
         snprintf(s, sizeof(s), "%02d", S.cd_s);
         int cx = PP_W / 2;
-        gfx_text(g, cx - 90, 150, h, S.cd_edit == 0 ? g->colors.accent : g->colors.text, 3);
-        gfx_text(g, cx - 30, 150, ":", g->colors.dim, 3);
-        gfx_text(g, cx - 10, 150, m, S.cd_edit == 1 ? g->colors.accent : g->colors.text, 3);
-        gfx_text(g, cx + 50, 150, ":", g->colors.dim, 3);
-        gfx_text(g, cx + 70, 150, s, S.cd_edit == 2 ? g->colors.accent : g->colors.text, 3);
-        gfx_text_centered(g, cx, 220, "UP/DN ADJUST  L/R FIELD  A START  X RESET", g->colors.dim, 1);
+        const char *segs[5] = { h, ":", m, ":", s };
+        Uint32 cols[5] = {
+            S.cd_edit == 0 ? g->colors.accent : g->colors.text,
+            g->colors.dim,
+            S.cd_edit == 1 ? g->colors.accent : g->colors.text,
+            g->colors.dim,
+            S.cd_edit == 2 ? g->colors.accent : g->colors.text
+        };
+        int tw = 0, ww[5];
+        for (int i = 0; i < 5; i++) {
+            ww[i] = gfx_text_w(g, segs[i], 3);
+            tw += ww[i];
+        }
+        int x = cx - tw / 2;
+        for (int i = 0; i < 5; i++) {
+            gfx_text(g, x, 140, segs[i], cols[i], 3);
+            x += ww[i];
+        }
+
+        /* preset chips */
+        int px = 80;
+        for (int i = 0; i < CD_PRESET_COUNT; i++) {
+            bool on = (S.cd_preset == i);
+            int w = 140;
+            if (on) {
+                gfx_fill(g, px, 210, w, 22, g->colors.bg);
+                gfx_rect(g, px, 210, w, 22, g->colors.accent);
+                gfx_text_centered(g, px + w / 2, 216, CD_PRESETS[i].label, g->colors.accent, 1);
+            } else {
+                gfx_rect(g, px, 210, w, 22, g->colors.dim);
+                gfx_text_centered(g, px + w / 2, 216, CD_PRESETS[i].label, g->colors.text, 1);
+            }
+            px += w + 16;
+        }
+        const char *hint = S.cd_preset < CD_PRESET_COUNT
+            ? "L2/R2:PRESET  UP/DN ADJUST  A:START  X:RELOAD"
+            : "CUSTOM  L2/R2:PRESET  A:START  X:10 MIN";
+        gfx_text_centered(g, cx, 260, hint, g->colors.dim, 1);
     } else {
         char buf[32];
         format_ms(S.cd_left_ms, buf, sizeof(buf));

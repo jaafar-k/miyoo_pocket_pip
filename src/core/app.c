@@ -1,12 +1,13 @@
 #include "app.h"
 #include "ui.h"
+#include "audio.h"
 
 const char *app_tab_hints(TabId tab) {
     switch (tab) {
     case TAB_TIME: return "L/R:TAB  Y:MODE  A:ACTION  X:LAP/EDIT  MENU:QUIT";
     case TAB_CAL: return "L/R:MONTH  Y:G/H  X:JUMP  A:JOURNAL  MENU:QUIT";
     case TAB_JOURNAL: return "A:EDIT  X:SEARCH  Y:TODAY  L/R:DAY  MENU:QUIT";
-    case TAB_NOTES: return "A:OPEN  Y:NEW  X:RENAME  SELECT:DEL  MENU:QUIT";
+    case TAB_NOTES: return "L2:PIN  R2:GRP  L/R:FILTER  Y:NEW  SELECT:DEL";
     case TAB_CALC: return "D-PAD:MOVE  A:KEY  Y:CLEAR  X:HISTORY  MENU:QUIT";
     case TAB_SYSTEM: return "UP/DN:ITEM  L/R:VALUE  A:APPLY  MENU:QUIT";
     default: return "MENU:QUIT";
@@ -16,6 +17,8 @@ const char *app_tab_hints(TabId tab) {
 void app_apply_theme(App *app) {
     theme_apply(app->settings.theme, app->settings.brightness, &app->theme);
     gfx_set_theme(&app->gfx, &app->theme, app->settings.scanlines);
+    gfx_set_font_size(&app->gfx, app->settings.font_size);
+    gfx_set_font_face(&app->gfx, app->settings.font_face);
 }
 
 void app_save_settings(App *app) {
@@ -29,6 +32,9 @@ bool app_init(App *app, const char *argv0) {
     app->focus_date = date_today();
 
     if (!gfx_init(&app->gfx, "Miyoo PocketPip")) return false;
+    if (!audio_init()) {
+        fprintf(stderr, "audio init failed (countdown beeps disabled)\n");
+    }
     input_init(&app->input);
     if (!storage_init(&app->storage, argv0)) {
         fprintf(stderr, "storage init failed\n");
@@ -54,14 +60,15 @@ void app_shutdown(App *app) {
     for (int i = 0; i < TAB_COUNT; i++) {
         if (app->screens[i].leave) app->screens[i].leave(app);
     }
+    audio_shutdown();
     gfx_shutdown(&app->gfx);
 }
 
 static void update_clock_str(App *app) {
     time_t t = time(NULL);
     struct tm *tm = localtime(&t);
-    snprintf(app->status_clock, sizeof(app->status_clock), "%02d:%02d:%02d",
-             tm->tm_hour, tm->tm_min, tm->tm_sec);
+    date_format_time12(tm->tm_hour, tm->tm_min, tm->tm_sec,
+                       app->status_clock, sizeof(app->status_clock));
 }
 
 void app_run(App *app) {

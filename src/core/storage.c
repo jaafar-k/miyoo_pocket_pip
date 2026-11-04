@@ -33,6 +33,7 @@ bool storage_init(Storage *st, const char *argv0) {
     join2(st->notes, sizeof(st->notes), st->data, "notes");
     join2(st->settings_path, sizeof(st->settings_path), st->data, "settings.cfg");
     join2(st->calc_path, sizeof(st->calc_path), st->data, "calc_history.txt");
+    join2(st->notes_meta_path, sizeof(st->notes_meta_path), st->data, "notes_meta.cfg");
     return storage_ensure_dirs(st);
 }
 
@@ -45,37 +46,73 @@ bool storage_ensure_dirs(Storage *st) {
 
 bool storage_load_settings(Storage *st, Settings *s) {
     s->theme = THEME_GREEN;
+    s->hijri_enabled = 1;
     s->hijri_offset = 0;
+    s->hijri_manual = 0;
+    s->hijri_y = 1446; s->hijri_m = 1; s->hijri_d = 1;
+    s->hijri_anchor_y = 2024; s->hijri_anchor_m = 1; s->hijri_anchor_d = 1;
+    s->hijri_arabic = 0;
     s->scanlines = 1;
     s->brightness = 100;
+    s->font_size = 1; /* Small */
+    s->font_face = 0; /* CRT */
     FILE *f = fopen(st->settings_path, "r");
     if (!f) return false;
     char line[128];
+    int settings_ver = 1;
     while (fgets(line, sizeof(line), f)) {
-        int v;
-        if (sscanf(line, "theme=%d", &v) == 1) s->theme = (ThemeId)(v % THEME_COUNT);
+        int v, a, b, c;
+        if (sscanf(line, "settings_ver=%d", &v) == 1) settings_ver = v;
+        else if (sscanf(line, "theme=%d", &v) == 1) s->theme = (ThemeId)(v % THEME_COUNT);
+        else if (sscanf(line, "hijri_enabled=%d", &v) == 1) s->hijri_enabled = v ? 1 : 0;
         else if (sscanf(line, "hijri_offset=%d", &v) == 1) {
             if (v < -3) v = -3;
             if (v > 3) v = 3;
             s->hijri_offset = v;
-        } else if (sscanf(line, "scanlines=%d", &v) == 1) s->scanlines = v ? 1 : 0;
+        } else if (sscanf(line, "hijri_manual=%d", &v) == 1) s->hijri_manual = v ? 1 : 0;
+        else if (sscanf(line, "hijri_date=%d-%d-%d", &a, &b, &c) == 3) {
+            s->hijri_y = a; s->hijri_m = b; s->hijri_d = c;
+        } else if (sscanf(line, "hijri_anchor=%d-%d-%d", &a, &b, &c) == 3) {
+            s->hijri_anchor_y = a; s->hijri_anchor_m = b; s->hijri_anchor_d = c;
+        } else if (sscanf(line, "hijri_arabic=%d", &v) == 1) s->hijri_arabic = v ? 1 : 0;
+        else if (sscanf(line, "scanlines=%d", &v) == 1) s->scanlines = v ? 1 : 0;
         else if (sscanf(line, "brightness=%d", &v) == 1) {
             if (v < 50) v = 50;
             if (v > 100) v = 100;
             s->brightness = v;
+        } else if (sscanf(line, "font_size=%d", &v) == 1) {
+            s->font_size = v;
+        } else if (sscanf(line, "font_face=%d", &v) == 1) {
+            s->font_face = v ? 1 : 0;
         }
     }
     fclose(f);
+    /* v1: 1=normal 2=large → v2: 1=small 2=normal 3=large */
+    if (settings_ver < 2) {
+        if (s->font_size >= 2) s->font_size = 3;
+        else s->font_size = 1;
+    }
+    if (s->font_size < 1) s->font_size = 1;
+    if (s->font_size > 3) s->font_size = 3;
+    if (s->font_face != 0 && s->font_face != 1) s->font_face = 0;
     return true;
 }
 
 bool storage_save_settings(Storage *st, const Settings *s) {
     FILE *f = fopen(st->settings_path, "w");
     if (!f) return false;
+    fprintf(f, "settings_ver=2\n");
     fprintf(f, "theme=%d\n", (int)s->theme);
+    fprintf(f, "hijri_enabled=%d\n", s->hijri_enabled);
     fprintf(f, "hijri_offset=%d\n", s->hijri_offset);
+    fprintf(f, "hijri_manual=%d\n", s->hijri_manual);
+    fprintf(f, "hijri_date=%d-%d-%d\n", s->hijri_y, s->hijri_m, s->hijri_d);
+    fprintf(f, "hijri_anchor=%d-%d-%d\n", s->hijri_anchor_y, s->hijri_anchor_m, s->hijri_anchor_d);
+    fprintf(f, "hijri_arabic=%d\n", s->hijri_arabic ? 1 : 0);
     fprintf(f, "scanlines=%d\n", s->scanlines);
     fprintf(f, "brightness=%d\n", s->brightness);
+    fprintf(f, "font_size=%d\n", s->font_size);
+    fprintf(f, "font_face=%d\n", s->font_face ? 1 : 0);
     fclose(f);
     return true;
 }
@@ -157,6 +194,157 @@ bool storage_list_notes(Storage *st, char names[][PP_MAX_NAME], int max, int *co
     return true;
 }
 #endif
+
+static void meta_load_map(Storage *st, NoteInfo *tmp, int *tmp_count) {
+    *tmp_count = 0;
+    FILE *f = fopen(st->notes_meta_path, "r");
+    if (!f) return;
+    char line[256];
+    while (fgets(line, sizeof(line), f) && *tmp_count < PP_MAX_NOTES) {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = 0;
+        if (nl && nl > line && nl[-1] == '\r') nl[-1] = 0;
+        /* name|pinned|group */
+        char name[PP_MAX_NAME] = {0};
+        char group[PP_MAX_GROUP_NAME] = {0};
+        int pinned = 0;
+        char *p1 = strchr(line, '|');
+        if (!p1) continue;
+        *p1 = 0;
+        snprintf(name, sizeof(name), "%s", line);
+        char *p2 = strchr(p1 + 1, '|');
+        if (p2) {
+            *p2 = 0;
+            pinned = atoi(p1 + 1) ? 1 : 0;
+            snprintf(group, sizeof(group), "%s", p2 + 1);
+        } else {
+            pinned = atoi(p1 + 1) ? 1 : 0;
+        }
+        if (!name[0]) continue;
+        snprintf(tmp[*tmp_count].name, PP_MAX_NAME, "%s", name);
+        tmp[*tmp_count].pinned = pinned;
+        snprintf(tmp[*tmp_count].group, PP_MAX_GROUP_NAME, "%s", group);
+        (*tmp_count)++;
+    }
+    fclose(f);
+}
+
+static const NoteInfo *meta_find(const NoteInfo *tmp, int n, const char *name) {
+    for (int i = 0; i < n; i++) {
+        if (strcmp(tmp[i].name, name) == 0) return &tmp[i];
+    }
+    return NULL;
+}
+
+bool storage_list_notes_info(Storage *st, NoteInfo *out, int max, int *count) {
+    char names[PP_MAX_NOTES][PP_MAX_NAME];
+    int nfiles = 0;
+    storage_list_notes(st, names, PP_MAX_NOTES, &nfiles);
+
+    NoteInfo meta[PP_MAX_NOTES];
+    int nmeta = 0;
+    meta_load_map(st, meta, &nmeta);
+
+    *count = 0;
+    for (int i = 0; i < nfiles && *count < max; i++) {
+        NoteInfo *dst = &out[*count];
+        memset(dst, 0, sizeof(*dst));
+        snprintf(dst->name, PP_MAX_NAME, "%s", names[i]);
+        const NoteInfo *m = meta_find(meta, nmeta, names[i]);
+        if (m) {
+            dst->pinned = m->pinned;
+            snprintf(dst->group, PP_MAX_GROUP_NAME, "%s", m->group);
+        }
+        (*count)++;
+    }
+    /* pinned first, then group alpha, then name alpha */
+    for (int i = 0; i < *count; i++) {
+        for (int j = i + 1; j < *count; j++) {
+            int swap = 0;
+            if (out[j].pinned != out[i].pinned) swap = out[j].pinned > out[i].pinned;
+            else {
+                int gc = strcmp(out[j].group, out[i].group);
+                if (gc != 0) swap = gc < 0;
+                else swap = strcmp(out[j].name, out[i].name) < 0;
+            }
+            if (swap) {
+                NoteInfo t = out[i];
+                out[i] = out[j];
+                out[j] = t;
+            }
+        }
+    }
+    return true;
+}
+
+bool storage_notes_save_meta(Storage *st, const NoteInfo *notes, int count) {
+    FILE *f = fopen(st->notes_meta_path, "w");
+    if (!f) return false;
+    for (int i = 0; i < count; i++) {
+        if (!notes[i].pinned && !notes[i].group[0]) continue;
+        fprintf(f, "%s|%d|%s\n", notes[i].name, notes[i].pinned ? 1 : 0, notes[i].group);
+    }
+    fclose(f);
+    return true;
+}
+
+static bool notes_update_one(Storage *st, const char *name,
+                             int set_pin, int pinned,
+                             int set_group, const char *group) {
+    NoteInfo notes[PP_MAX_NOTES];
+    int count = 0;
+    storage_list_notes_info(st, notes, PP_MAX_NOTES, &count);
+    int found = 0;
+    for (int i = 0; i < count; i++) {
+        if (strcmp(notes[i].name, name) != 0) continue;
+        if (set_pin) notes[i].pinned = pinned ? 1 : 0;
+        if (set_group) snprintf(notes[i].group, PP_MAX_GROUP_NAME, "%s", group ? group : "");
+        found = 1;
+        break;
+    }
+    if (!found && count < PP_MAX_NOTES) {
+        snprintf(notes[count].name, PP_MAX_NAME, "%s", name);
+        notes[count].pinned = (set_pin && pinned) ? 1 : 0;
+        if (set_group && group) snprintf(notes[count].group, PP_MAX_GROUP_NAME, "%s", group);
+        else notes[count].group[0] = 0;
+        count++;
+        found = 1;
+    }
+    return found && storage_notes_save_meta(st, notes, count);
+}
+
+bool storage_notes_set_pin(Storage *st, const char *name, int pinned) {
+    return notes_update_one(st, name, 1, pinned, 0, NULL);
+}
+
+bool storage_notes_set_group(Storage *st, const char *name, const char *group) {
+    return notes_update_one(st, name, 0, 0, 1, group);
+}
+
+bool storage_notes_rename_meta(Storage *st, const char *from, const char *to) {
+    NoteInfo notes[PP_MAX_NOTES];
+    int count = 0;
+    storage_list_notes_info(st, notes, PP_MAX_NOTES, &count);
+    for (int i = 0; i < count; i++) {
+        if (strcmp(notes[i].name, from) == 0) {
+            snprintf(notes[i].name, PP_MAX_NAME, "%s", to);
+            break;
+        }
+    }
+    return storage_notes_save_meta(st, notes, count);
+}
+
+bool storage_notes_delete_meta(Storage *st, const char *name) {
+    NoteInfo notes[PP_MAX_NOTES];
+    int count = 0;
+    storage_list_notes_info(st, notes, PP_MAX_NOTES, &count);
+    int w = 0;
+    for (int i = 0; i < count; i++) {
+        if (strcmp(notes[i].name, name) == 0) continue;
+        notes[w++] = notes[i];
+    }
+    return storage_notes_save_meta(st, notes, w);
+}
 
 bool storage_battery(int *percent, bool *charging) {
     *percent = -1;

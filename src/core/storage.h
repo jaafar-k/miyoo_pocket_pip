@@ -4,12 +4,19 @@
 #include "common.h"
 
 typedef struct {
+    char name[PP_MAX_NAME];
+    int pinned; /* 0/1 */
+    char group[PP_MAX_GROUP_NAME]; /* empty = ungrouped */
+} NoteInfo;
+
+typedef struct {
     char root[PP_MAX_PATH];
     char data[PP_MAX_PATH];
     char journal[PP_MAX_PATH];
     char notes[PP_MAX_PATH];
     char settings_path[PP_MAX_PATH];
     char calc_path[PP_MAX_PATH];
+    char notes_meta_path[PP_MAX_PATH];
 } Storage;
 
 bool storage_init(Storage *st, const char *argv0);
@@ -23,6 +30,12 @@ bool storage_read_file(const char *path, char *buf, size_t n);
 bool storage_write_file(const char *path, const char *text);
 
 bool storage_list_notes(Storage *st, char names[][PP_MAX_NAME], int max, int *count);
+bool storage_list_notes_info(Storage *st, NoteInfo *out, int max, int *count);
+bool storage_notes_save_meta(Storage *st, const NoteInfo *notes, int count);
+bool storage_notes_set_pin(Storage *st, const char *name, int pinned);
+bool storage_notes_set_group(Storage *st, const char *name, const char *group);
+bool storage_notes_rename_meta(Storage *st, const char *from, const char *to);
+bool storage_notes_delete_meta(Storage *st, const char *name);
 bool storage_note_path(Storage *st, const char *name, char *out, size_t n);
 bool storage_delete_file(const char *path);
 bool storage_rename_file(const char *from, const char *to);

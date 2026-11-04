@@ -4,16 +4,38 @@ Native Miyoo Mini / Mini+ OnionOS personal terminal with Fallout Pip-Boy aesthet
 
 Focus: speed, clear UX, and the Miyoo button scheme.
 
+## Screenshots
+
+![PocketPip demo](screenshots/demo.gif)
+
+| TIME (clock + Hijri) | Calendar (Gregorian) |
+|:---:|:---:|
+| ![TIME](screenshots/01_time.png) | ![CAL](screenshots/02_cal.png) |
+
+| Journal | Notes |
+|:---:|:---:|
+| ![JRNL](screenshots/03_journal.png) | ![NOTE](screenshots/04_notes.png) |
+
+| Calculator | System |
+|:---:|:---:|
+| ![CALC](screenshots/05_calc.png) | ![SYS](screenshots/06_system.png) |
+
+| Countdown | Calendar (Hijri) |
+|:---:|:---:|
+| ![COUNTDOWN](screenshots/07_countdown.png) | ![HIJRI CAL](screenshots/08_cal_hijri.png) |
+
+Also: [Stopwatch](screenshots/09_stopwatch.png).
+
 ## Features
 
 | Module | Capabilities |
 |--------|----------------|
-| **TIME** | Clock with Gregorian + Hijri dates, stopwatch with laps, countdown timer |
-| **CAL** | Gregorian/Hijri month grid, L2/R2 month nav, quick jump, open journal for day |
-| **JRNL** | Daily plain-text entries, browse days, search history |
-| **NOTE** | Plain-text notes with create/rename/delete/search |
+| **TIME** | Clock with Gregorian + Hijri (EN/AR labels, Arabic-Indic digits), today's Islamic events under the panel, stopwatch with laps, countdown (10m/30m/1h presets, centered editor, 3× done beeps) |
+| **CAL** | Gregorian or Hijri month grid (Y toggles), event dots, L2/R2 month nav, quick jump, open journal for day |
+| **JRNL** | Daily plain-text entries (EN/AR keyboard); header shows weekday + Gregorian, Hijri underneath (dimmer) |
+| **NOTE** | Plain-text notes with groups, pins, EN/AR keyboard, create/rename/delete/search |
 | **CALC** | Arithmetic, percent, persistent history |
-| **SYS** | Themes (green/amber/blue), scanlines, brightness, Hijri offset, battery & storage |
+| **SYS** | Themes (green/amber/blue), scanlines, brightness, font size/face (CRT or Libron+Adir), Hijri enable / language (EN\|AR) / AUTO\|MANUAL / offset, battery & storage |
 
 ## Controls
 
@@ -24,10 +46,10 @@ Focus: speed, clear UX, and the Miyoo button scheme.
 | A | Confirm |
 | B | Back |
 | X | Context (lap / jump / rename / history) |
-| Y | Mode / clear / new / today |
+| Y | Mode / clear / new / today / G↔H calendar |
 | Start | VKB OK / note filter |
-| Select | Delete note (confirm) |
-| L2 / R2 | Calendar previous/next month |
+| Select | Delete note (confirm); VKB EN↔AR |
+| L2 / R2 | Calendar month; Notes pin / assign group; countdown presets |
 | Menu | Quit |
 
 Desktop aliases: arrows, Z=A, X=B, A=Y, S=X, Q=L, W=R, C=Select, V=Start, Esc=Menu.
@@ -36,12 +58,13 @@ Desktop aliases: arrows, Z=A, X=B, A=Y, S=X, Q=L, W=R, C=Select, V=Start, Esc=Me
 
 Stored next to the binary under `data/`:
 
-- `settings.cfg` — theme, Hijri offset, scanlines, brightness
+- `settings.cfg` — theme, Hijri options, scanlines, brightness, fonts
 - `journal/YYYY-MM-DD.txt` — daily journal
 - `notes/*.txt` — notes
+- `notes_meta.cfg` — note pin + group metadata
 - `calc_history.txt` — calculator history
 
-Hijri uses the civil/tabular Islamic calendar plus a configurable day offset (−3…+3).
+Hijri uses the civil/tabular Islamic calendar with AUTO day offset (−3…+3) or a MANUAL anchored date. With **LANGUAGE=AR**, month names, events, and digits use Arabic (Adir).
 
 ## Build (desktop)
 

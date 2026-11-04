@@ -6,8 +6,12 @@ SRC := \
 	src/core/theme.c \
 	src/core/gfx.c \
 	src/core/date_hijri.c \
+	src/core/hijri_events.c \
 	src/core/storage.c \
 	src/core/ui.c \
+	src/core/utf8.c \
+	src/core/arabic.c \
+	src/core/audio.c \
 	src/core/vkb.c \
 	src/core/app.c \
 	src/screens/screen_time.c \

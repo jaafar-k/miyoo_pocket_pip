@@ -1,4 +1,5 @@
 #include "date_hijri.h"
+#include "utf8.h"
 
 static const char *MONTHS[] = {
     "", "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
@@ -7,6 +8,21 @@ static const char *MONTHS[] = {
 static const char *HMONTHS[] = {
     "", "MUH", "SAF", "RAB1", "RAB2", "JUM1", "JUM2",
     "RAJ", "SHA", "RAM", "SHAW", "DHU_Q", "DHU_H"
+};
+static const char *HMONTHS_AR[] = {
+    "",
+    "محرم",
+    "صفر",
+    "ربيع الأول",
+    "ربيع الثاني",
+    "جمادى الأولى",
+    "جمادى الآخرة",
+    "رجب",
+    "شعبان",
+    "رمضان",
+    "شوال",
+    "ذو القعدة",
+    "ذو الحجة"
 };
 static const char *WDAYS[] = { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" };
 
@@ -91,6 +107,58 @@ int hijri_days_in_month(int hy, int hm) {
     return (int)(date_to_jdn(y2, m2, d2) - date_to_jdn(y1, m1, d1));
 }
 
+void settings_gregorian_to_hijri(const Settings *s, int gy, int gm, int gd,
+                                 int *hy, int *hm, int *hd) {
+    if (!s || !s->hijri_manual) {
+        gregorian_to_hijri(gy, gm, gd, s ? s->hijri_offset : 0, hy, hm, hd);
+        return;
+    }
+    long delta = date_to_jdn(gy, gm, gd)
+               - date_to_jdn(s->hijri_anchor_y, s->hijri_anchor_m, s->hijri_anchor_d);
+    int gy0, gm0, gd0;
+    hijri_to_gregorian(s->hijri_y, s->hijri_m, s->hijri_d, 0, &gy0, &gm0, &gd0);
+    long j = date_to_jdn(gy0, gm0, gd0) + delta;
+    date_from_jdn(j, &gy0, &gm0, &gd0);
+    gregorian_to_hijri(gy0, gm0, gd0, 0, hy, hm, hd);
+}
+
+void settings_hijri_to_gregorian(const Settings *s, int hy, int hm, int hd,
+                                 int *gy, int *gm, int *gd) {
+    if (!s || !s->hijri_manual) {
+        hijri_to_gregorian(hy, hm, hd, s ? s->hijri_offset : 0, gy, gm, gd);
+        return;
+    }
+    int gy0, gm0, gd0, agy, agm, agd;
+    hijri_to_gregorian(hy, hm, hd, 0, &gy0, &gm0, &gd0);
+    hijri_to_gregorian(s->hijri_y, s->hijri_m, s->hijri_d, 0, &agy, &agm, &agd);
+    long j = date_to_jdn(s->hijri_anchor_y, s->hijri_anchor_m, s->hijri_anchor_d)
+           + (date_to_jdn(gy0, gm0, gd0) - date_to_jdn(agy, agm, agd));
+    date_from_jdn(j, gy, gm, gd);
+}
+
+void settings_set_manual_hijri(Settings *s, int hy, int hm, int hd) {
+    if (!s) return;
+    if (hy < 1) hy = 1;
+    if (hm < 1) hm = 1;
+    if (hm > 12) hm = 12;
+    int dim = hijri_days_in_month(hy, hm);
+    if (hd < 1) hd = 1;
+    if (hd > dim) hd = dim;
+    DateYMD today = date_today();
+    s->hijri_manual = 1;
+    s->hijri_y = hy;
+    s->hijri_m = hm;
+    s->hijri_d = hd;
+    s->hijri_anchor_y = today.y;
+    s->hijri_anchor_m = today.m;
+    s->hijri_anchor_d = today.d;
+}
+
+void settings_clear_manual_hijri(Settings *s) {
+    if (!s) return;
+    s->hijri_manual = 0;
+}
+
 DateYMD date_today(void) {
     time_t t = time(NULL);
     struct tm *tm = localtime(&t);
@@ -102,14 +170,111 @@ void date_format(const DateYMD *d, char *buf, size_t n) {
     snprintf(buf, n, "%04d-%02d-%02d", d->y, d->m, d->d);
 }
 
+void date_format_time12(int hour24, int min, int sec, char *buf, size_t n) {
+    const char *ampm = hour24 >= 12 ? "PM" : "AM";
+    int h = hour24 % 12;
+    if (h == 0) h = 12;
+    snprintf(buf, n, "%d:%02d:%02d %s", h, min, sec, ampm);
+}
+
 const char *date_month_name(int m) {
     if (m < 1 || m > 12) return "???";
     return MONTHS[m];
 }
 
-const char *date_hijri_month_name(int m) {
-    if (m < 1 || m > 12) return "???";
-    return HMONTHS[m];
+const char *date_hijri_month_name(int m, int arabic) {
+    if (m < 1 || m > 12) return arabic ? "؟؟؟" : "???";
+    return arabic ? HMONTHS_AR[m] : HMONTHS[m];
+}
+
+int date_put_ar_digits(char *buf, size_t n, int value, int width) {
+    if (!buf || n == 0) return 0;
+    if (value < 0) value = -value;
+    if (width < 1) width = 1;
+    if (width > 12) width = 12;
+    int digs[12];
+    int nd = 0;
+    int v = value;
+    do {
+        digs[nd++] = v % 10;
+        v /= 10;
+    } while (v > 0 && nd < 12);
+    while (nd < width) digs[nd++] = 0;
+    size_t pos = 0;
+    for (int i = nd - 1; i >= 0; i--) {
+        int wrote = utf8_put(buf + pos, n - pos, 0x0660u + (unsigned)digs[i]);
+        if (wrote <= 0) break;
+        pos += (size_t)wrote;
+    }
+    if (pos < n) buf[pos] = 0;
+    else if (n) buf[n - 1] = 0;
+    return (int)pos;
+}
+
+static size_t cat_str(char *buf, size_t n, size_t pos, const char *s) {
+    if (!s || pos >= n) return pos;
+    while (*s && pos + 1 < n) buf[pos++] = *s++;
+    buf[pos] = 0;
+    return pos;
+}
+
+static size_t cat_ar_num(char *buf, size_t n, size_t pos, int value, int width) {
+    if (pos >= n) return pos;
+    char tmp[32];
+    int w = date_put_ar_digits(tmp, sizeof(tmp), value, width);
+    if (w <= 0) return pos;
+    return cat_str(buf, n, pos, tmp);
+}
+
+void date_format_hijri(char *buf, size_t n, int hy, int hm, int hd, int arabic) {
+    date_format_hijri_ex(buf, n, hy, hm, hd, arabic, 0, 0);
+}
+
+void date_format_hijri_ex(char *buf, size_t n, int hy, int hm, int hd,
+                          int arabic, int show_offset, int offset) {
+    if (!buf || n == 0) return;
+    const char *mon = date_hijri_month_name(hm, arabic);
+    if (arabic) {
+        /* Arabic-Indic digits → Adir glyphs, same baseline as month name */
+        size_t pos = 0;
+        pos = cat_ar_num(buf, n, pos, hd, 2);
+        pos = cat_str(buf, n, pos, " ");
+        pos = cat_str(buf, n, pos, mon);
+        pos = cat_str(buf, n, pos, " ");
+        pos = cat_ar_num(buf, n, pos, hy, 4);
+        pos = cat_str(buf, n, pos, " هـ");
+        if (show_offset) {
+            /* Fullwidth/Unicode punct → Adir; ASCII +/- stays Latin in SYS OFFSET */
+            char tmp[8];
+            pos = cat_str(buf, n, pos, " ");
+            if (utf8_put(tmp, sizeof(tmp), 0xFF08) > 0) pos = cat_str(buf, n, pos, tmp);
+            if (utf8_put(tmp, sizeof(tmp), offset >= 0 ? 0xFF0Bu : 0x2212u) > 0)
+                pos = cat_str(buf, n, pos, tmp);
+            pos = cat_ar_num(buf, n, pos, offset < 0 ? -offset : offset, 1);
+            if (utf8_put(tmp, sizeof(tmp), 0xFF09) > 0) pos = cat_str(buf, n, pos, tmp);
+        }
+        (void)pos;
+    } else {
+        if (show_offset)
+            snprintf(buf, n, "%s %02d %04d AH (%+d)", mon, hd, hy, offset);
+        else
+            snprintf(buf, n, "%s %02d %04d AH", mon, hd, hy);
+    }
+}
+
+void date_format_hijri_month_year(char *buf, size_t n, int hy, int hm, int arabic) {
+    if (!buf || n == 0) return;
+    const char *mon = date_hijri_month_name(hm, arabic);
+    if (arabic) {
+        size_t pos = 0;
+        pos = cat_str(buf, n, pos, mon);
+        pos = cat_str(buf, n, pos, " ");
+        pos = cat_ar_num(buf, n, pos, hy, 4);
+        pos = cat_str(buf, n, pos, " هـ");
+        (void)pos;
+    } else {
+        snprintf(buf, n, "%s %04d AH", mon, hy);
+    }
 }
 
 const char *date_weekday_name(int wd) {

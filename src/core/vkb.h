@@ -4,6 +4,8 @@
 #include "gfx.h"
 #include "input.h"
 
+typedef enum { VKB_LANG_EN = 0, VKB_LANG_AR = 1 } VkbLang;
+
 typedef struct {
     bool active;
     char *target;
@@ -13,6 +15,7 @@ typedef struct {
     bool shift;
     bool done;
     bool cancelled;
+    VkbLang lang;
     char title[64];
 } Vkb;
 
