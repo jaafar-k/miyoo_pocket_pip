@@ -224,6 +224,37 @@ void gfx_begin(Gfx *g) {
     gfx_clip_clear(g);
 }
 
+#ifdef MIYOO
+/* Miyoo panel is mounted 180°; SW backbuffer must be rotated when presenting. */
+static void blit_rotate180(SDL_Surface *src, SDL_Surface *dst) {
+    int bpp = src->format->BytesPerPixel;
+    if (bpp != dst->format->BytesPerPixel || src->w != dst->w || src->h != dst->h) {
+        SDL_BlitSurface(src, NULL, dst, NULL);
+        return;
+    }
+    if (SDL_MUSTLOCK(src)) SDL_LockSurface(src);
+    if (SDL_MUSTLOCK(dst)) SDL_LockSurface(dst);
+    for (int y = 0; y < src->h; y++) {
+        Uint8 *srow = (Uint8 *)src->pixels + y * src->pitch;
+        Uint8 *drow = (Uint8 *)dst->pixels + (dst->h - 1 - y) * dst->pitch;
+        if (bpp == 4) {
+            const Uint32 *s = (const Uint32 *)srow;
+            Uint32 *d = (Uint32 *)drow;
+            for (int x = 0; x < src->w; x++) d[src->w - 1 - x] = s[x];
+        } else if (bpp == 2) {
+            const Uint16 *s = (const Uint16 *)srow;
+            Uint16 *d = (Uint16 *)drow;
+            for (int x = 0; x < src->w; x++) d[src->w - 1 - x] = s[x];
+        } else {
+            for (int x = 0; x < src->w; x++)
+                memcpy(drow + (src->w - 1 - x) * bpp, srow + x * bpp, (size_t)bpp);
+        }
+    }
+    if (SDL_MUSTLOCK(dst)) SDL_UnlockSurface(dst);
+    if (SDL_MUSTLOCK(src)) SDL_UnlockSurface(src);
+}
+#endif
+
 void gfx_end(Gfx *g) {
     gfx_clip_clear(g);
     /* Darken every other row in-place so glyphs stay readable */
@@ -247,7 +278,11 @@ void gfx_end(Gfx *g) {
         }
     }
     if (g->hw) {
+#ifdef MIYOO
+        blit_rotate180(g->screen, g->hw);
+#else
         SDL_BlitSurface(g->screen, NULL, g->hw, NULL);
+#endif
         SDL_Flip(g->hw);
     } else {
         SDL_Flip(g->screen);

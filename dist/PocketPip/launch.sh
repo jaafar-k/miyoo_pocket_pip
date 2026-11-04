@@ -8,7 +8,8 @@ if pidof MainUI >/dev/null 2>&1; then
   kill -STOP "$(pidof MainUI)" 2>/dev/null
 fi
 
-export LD_LIBRARY_PATH="$progdir:$LD_LIBRARY_PATH"
+# Prefer Onion's patched SDL (handles panel quirks) over anything in progdir
+export LD_LIBRARY_PATH="/mnt/SDCARD/miyoo/lib:/customer/lib:$progdir:$LD_LIBRARY_PATH"
 ./PocketPip
 
 if pidof MainUI >/dev/null 2>&1; then
