@@ -117,11 +117,30 @@ bool gfx_init(Gfx *g, const char *title) {
         return false;
     }
     SDL_WM_SetCaption(title, title);
+#ifdef MIYOO
+    /* Miyoo SDL corrupts if you draw/FillRect on the video surface while locked.
+     * ScummVM-style: HW frontbuffer + matching SW backbuffer, blit once per frame. */
+    g->hw = SDL_SetVideoMode(PP_W, PP_H, 32, SDL_HWSURFACE);
+    if (!g->hw) {
+        fprintf(stderr, "SDL_SetVideoMode: %s\n", SDL_GetError());
+        return false;
+    }
+    g->screen = SDL_CreateRGBSurface(SDL_SWSURFACE, PP_W, PP_H,
+                                     g->hw->format->BitsPerPixel,
+                                     g->hw->format->Rmask, g->hw->format->Gmask,
+                                     g->hw->format->Bmask, g->hw->format->Amask);
+    if (!g->screen) {
+        fprintf(stderr, "SDL_CreateRGBSurface: %s\n", SDL_GetError());
+        return false;
+    }
+#else
+    g->hw = NULL;
     g->screen = SDL_SetVideoMode(PP_W, PP_H, 16, SDL_SWSURFACE);
     if (!g->screen) {
         fprintf(stderr, "SDL_SetVideoMode: %s\n", SDL_GetError());
         return false;
     }
+#endif
     SDL_ShowCursor(SDL_DISABLE);
     g->font_scale = 1;
     g->font_face = 0;
@@ -130,7 +149,11 @@ bool gfx_init(Gfx *g, const char *title) {
 }
 
 void gfx_shutdown(Gfx *g) {
-    (void)g;
+    if (g->hw && g->screen && g->screen != g->hw) {
+        SDL_FreeSurface(g->screen);
+        g->screen = NULL;
+    }
+    g->hw = NULL;
     SDL_Quit();
 }
 
@@ -197,8 +220,8 @@ int gfx_line_h(const Gfx *g) {
 }
 
 void gfx_begin(Gfx *g) {
+    /* Never lock across FillRect — that trashes Miyoo's framebuffer. */
     gfx_clip_clear(g);
-    if (SDL_MUSTLOCK(g->screen)) SDL_LockSurface(g->screen);
 }
 
 void gfx_end(Gfx *g) {
@@ -223,8 +246,12 @@ void gfx_end(Gfx *g) {
             }
         }
     }
-    if (SDL_MUSTLOCK(g->screen)) SDL_UnlockSurface(g->screen);
-    SDL_Flip(g->screen);
+    if (g->hw) {
+        SDL_BlitSurface(g->screen, NULL, g->hw, NULL);
+        SDL_Flip(g->hw);
+    } else {
+        SDL_Flip(g->screen);
+    }
 }
 
 void gfx_clear(Gfx *g, Uint32 color) {
