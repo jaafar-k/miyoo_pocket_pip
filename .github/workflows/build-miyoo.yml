@@ -3,7 +3,7 @@ name: Build Miyoo / OnionOS
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, master]
     tags: ["v*"]
   release:
     types: [created]
