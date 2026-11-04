@@ -1,0 +1,6 @@
+{
+  "label": "PocketPip",
+  "icon": "icon.png",
+  "launch": "launch.sh",
+  "description": "Pip-Boy style personal terminal"
+}
