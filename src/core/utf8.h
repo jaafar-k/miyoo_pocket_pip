@@ -1,6 +1,14 @@
 #ifndef POCKETPIP_UTF8_H
 #define POCKETPIP_UTF8_H
 
+/*
+ * Minimal UTF-8 helpers (C strings are bytes; Arabic needs codepoints).
+ *
+ * Important: cursor offsets in journal/notes/VKB are *byte* offsets into the
+ * buffer — use utf8_prev_off / utf8_seq_len when moving the caret so we never
+ * land mid-character.
+ */
+
 #include <stddef.h>
 
 /* Decode one codepoint; advances *s. Returns 0 on NUL/invalid (still advances 1 on invalid). */

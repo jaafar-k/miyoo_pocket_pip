@@ -1,3 +1,10 @@
+/*
+ * screen_journal.c — One plain-text entry per Gregorian day.
+ *
+ * enter/update/draw page. Shares app->focus_date with CAL (like a global
+ * store). VKB edits S.text in place; dirty + leave()/day-shift persist to
+ * data/journal/YYYY-MM-DD.txt. X opens search across all journal files.
+ */
 #include "../core/app.h"
 #include "../core/ui.h"
 #ifdef _WIN32
@@ -7,13 +14,13 @@
 static struct {
     char text[PP_MAX_TEXT];
     char path[PP_MAX_PATH];
-    bool dirty;
+    bool dirty;          /* unsaved edits since last load/save */
     bool search_mode;
     char query[PP_MAX_SEARCH];
     char results[32][PP_MAX_NAME];
     int result_count;
     int result_sel;
-    int scroll;
+    int scroll;          /* line scroll for ui_draw_text_body */
 } S;
 
 static void load_day(App *app) {
@@ -31,6 +38,7 @@ static void save_day(App *app) {
     app_flash_status(app, "SAVED");
 }
 
+/* Save → bump date via Julian day → reload (prev/next day without data loss). */
 static void shift_day(App *app, int delta) {
     save_day(app);
     long j = date_to_jdn(app->focus_date.y, app->focus_date.m, app->focus_date.d) + delta;
@@ -40,13 +48,14 @@ static void shift_day(App *app, int delta) {
 
 static void enter(App *app) {
     memset(&S, 0, sizeof(S));
-    load_day(app);
+    load_day(app); /* uses app->focus_date (possibly set by CAL) */
 }
 
 static void leave(App *app) {
-    save_day(app);
+    save_day(app); /* auto-save on tab leave — no explicit Save button */
 }
 
+/* Scan journal/\*.txt for query in filename or body (simple full-text search). */
 static void run_search(App *app) {
     S.result_count = 0;
     S.result_sel = 0;
@@ -98,7 +107,7 @@ static void open_result(App *app) {
 
 static void update(App *app, Uint32 dt) {
     (void)dt;
-    /* Reload when calendar (or another tab) changes focus date */
+    /* Hot-reload if Calendar (or another tab) changed focus_date under us. */
     {
         char expect[PP_MAX_PATH];
         storage_journal_path(&app->storage, &app->focus_date, expect, sizeof(expect));
@@ -107,7 +116,8 @@ static void update(App *app, Uint32 dt) {
             load_day(app);
         }
     }
-    /* Detect VKB completion */
+    /* VKB edge-detect: while active, yield; on close, commit or revert.
+     * was_vkb is static so it survives across frames (closure-like). */
     static bool was_vkb = false;
     if (app->vkb.active) {
         was_vkb = true;
@@ -123,12 +133,13 @@ static void update(App *app, Uint32 dt) {
                 save_day(app);
             }
         } else if (app->vkb.cancelled && !S.search_mode) {
-            load_day(app); /* revert */
+            load_day(app); /* cancel → discard VKB buffer, reload from disk */
         }
         app->vkb.done = false;
         app->vkb.cancelled = false;
     }
 
+    /* Search-results sub-mode eats D-pad / A / B before day navigation. */
     if (S.search_mode && S.result_count > 0) {
         if (input_repeat(&app->input, PP_KEY_UP)) S.result_sel = ui_clamp(S.result_sel - 1, 0, S.result_count - 1);
         if (input_repeat(&app->input, PP_KEY_DOWN)) S.result_sel = ui_clamp(S.result_sel + 1, 0, S.result_count - 1);
@@ -144,12 +155,14 @@ static void update(App *app, Uint32 dt) {
         app->focus_date = date_today();
         load_day(app);
     }
+    /* A: edit body via VKB (writes into S.text in place). */
     if (input_pressed(&app->input, PP_KEY_A)) {
         app->vkb.done = false;
         app->vkb.cancelled = false;
         vkb_open_body(&app->vkb, "JOURNAL ENTRY", S.text, sizeof(S.text));
         was_vkb = true;
     }
+    /* X: search query VKB, then run_search on done. */
     if (input_pressed(&app->input, PP_KEY_X)) {
         S.search_mode = true;
         S.query[0] = 0;
@@ -215,7 +228,7 @@ static void draw(App *app) {
 
     int body_top = cy + lh + 6;
     int body_h = cy + ch - body_top;
-    /* Keep typed text visible above the keyboard overlay. */
+    /* Shrink body so text stays above the VKB overlay (not under it). */
     bool editing = app->vkb.active && !app->vkb.preview && app->vkb.target == S.text;
     if (editing) {
         int top = vkb_top(g, &app->vkb);
@@ -255,4 +268,4 @@ void screen_journal_register(ScreenFns *s) {
     s->leave = leave;
     s->update = update;
     s->draw = draw;
-}
+} /* register into app screen table */

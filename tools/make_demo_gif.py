@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Capture a short PocketPip walkthrough GIF from the running window."""
+"""Capture a short PocketPip walkthrough GIF from the running Windows window.
+
+Automates keyboard navigation (desktop key map → device buttons), grabs the
+client area each step, and writes `screenshots/demo.gif` for the README.
+Start the app first, then run this script — it will fail if no PocketPip window
+is found.
+"""
 from __future__ import annotations
 
 import ctypes
@@ -17,6 +23,7 @@ WM_NULL = 0
 SW_RESTORE = 9
 KEYEVENTF_KEYUP = 0x0002
 
+# Desktop VK codes that map to PocketPip buttons on the Windows build.
 VK = {
     "Q": 0x51,  # L tab
     "W": 0x57,  # R tab
@@ -36,6 +43,7 @@ class POINT(ctypes.Structure):
 
 
 def find_hwnd() -> int:
+    """Enum visible top-level windows; return the first whose title contains PocketPip."""
     found = []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -58,18 +66,21 @@ def find_hwnd() -> int:
 
 
 def focus(hwnd: int) -> None:
+    """Bring the app to the foreground so keybd_event lands on it, not another window."""
     user32.ShowWindow(hwnd, SW_RESTORE)
     user32.SetForegroundWindow(hwnd)
     time.sleep(0.25)
 
 
 def tap(vk: int, hold_ms: int = 50) -> None:
+    """Synthetic key down → short hold → key up (legacy keybd_event API)."""
     user32.keybd_event(vk, 0, 0, 0)
     time.sleep(hold_ms / 1000)
     user32.keybd_event(vk, 0, KEYEVENTF_KEYUP, 0)
 
 
 def client_bbox(hwnd: int) -> tuple[int, int, int, int]:
+    """Client rect in virtual-screen coords (excludes title bar / borders)."""
     rc = RECT()
     user32.GetClientRect(hwnd, ctypes.byref(rc))
     pt = POINT(0, 0)
@@ -78,8 +89,9 @@ def client_bbox(hwnd: int) -> tuple[int, int, int, int]:
 
 
 def grab(hwnd: int) -> Image.Image:
+    """Screenshot the client area only — chrome stays out of the GIF."""
     focus(hwnd)
-    time.sleep(0.08)
+    time.sleep(0.08)  # brief settle so the previous key's UI redraw finishes
     x1, y1, x2, y2 = client_bbox(hwnd)
     # ImageGrab uses virtual-screen coords (supports negative secondary-monitor X)
     img = ImageGrab.grab(bbox=(x1, y1, x2, y2), all_screens=True)
@@ -90,7 +102,7 @@ def main() -> None:
     out = Path(__file__).resolve().parents[1] / "screenshots" / "demo.gif"
     hwnd = find_hwnd()
     frames: list[Image.Image] = []
-    durations: list[int] = []
+    durations: list[int] = []  # per-frame display time in ms (passed to GIF save)
 
     def shot(hold_ms: int = 700) -> None:
         frames.append(grab(hwnd))
@@ -99,18 +111,19 @@ def main() -> None:
     def key(name: str, pause: float = 0.35) -> None:
         focus(hwnd)
         tap(VK[name])
-        time.sleep(pause)
+        time.sleep(pause)  # let the app process the input before the next action
 
     print("Capturing…", flush=True)
     focus(hwnd)
-    # Dismiss any modal / VKB
+    # Dismiss any modal / VKB so we start from a clean screen
     for _ in range(4):
         key("X", 0.15)
-    # Walk left to settle near TIME
+    # Walk left to settle near TIME (home tab) regardless of prior tab
     for _ in range(8):
         key("Q", 0.12)
     time.sleep(0.3)
 
+    # Scripted tour: TIME modes → CAL → JRNL → NOTE → CALC → SYS → loop-friendly end
     # TIME clock
     shot(900)
     # stopwatch
@@ -154,18 +167,19 @@ def main() -> None:
     scale = 480 / h if h > 480 else 1.0
     if scale != 1.0:
         nw, nh = int(w * scale), int(h * scale)
+        # NEAREST keeps crisp pixel-art UI (bilinear would blur LCD-style edges)
         frames = [f.resize((nw, nh), Image.Resampling.NEAREST) for f in frames]
 
-    # Quantize for compact GIF
+    # Adaptive 64-color palette → much smaller GIF than truecolor frames
     q = [f.convert("P", palette=Image.Palette.ADAPTIVE, colors=64) for f in frames]
     q[0].save(
         out,
         save_all=True,
         append_images=q[1:],
         duration=durations,
-        loop=0,
+        loop=0,       # infinite loop
         optimize=True,
-        disposal=2,
+        disposal=2,   # restore to background between frames (avoids ghosting)
     )
     kb = out.stat().st_size / 1024
     print(f"Wrote {out} ({len(q)} frames, {kb:.0f} KiB)", flush=True)

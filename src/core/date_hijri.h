@@ -1,6 +1,15 @@
 #ifndef POCKETPIP_DATE_HIJRI_H
 #define POCKETPIP_DATE_HIJRI_H
 
+/*
+ * Gregorian + Hijri date math and formatting.
+ *
+ * Internally we convert via Julian Day Numbers (JDN) — a single "day serial"
+ * that makes offsets and calendar swaps easy. Hijri here is the civil/tabular
+ * (Kuwaiti) algorithm, not moon-sighting; Settings can add a ±3 day offset or
+ * MANUAL-anchor a Hijri Y/M/D to a Gregorian day.
+ */
+
 #include "common.h"
 
 bool date_valid_gregorian(int y, int m, int d);

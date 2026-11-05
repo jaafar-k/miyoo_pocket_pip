@@ -1,8 +1,19 @@
+/*
+ * Input implementation: SDL → PP_KEY_* + edge / hold-repeat.
+ *
+ * Typical frame:
+ *   input_begin_frame()   // wipe pressed/released/repeat
+ *   SDL_PollEvent → input_handle_event()
+ *   input_end_frame(dt)   // if held long enough, set repeat again
+ *   screens call input_pressed / input_repeat
+ */
 #include "input.h"
 
-#define HOLD_DELAY_MS 280
-#define HOLD_REPEAT_MS 55
+#define HOLD_DELAY_MS 280  /* wait before first auto-repeat */
+#define HOLD_REPEAT_MS 55  /* interval between repeats while held */
 
+/* Map physical / desktop keys onto our abstract pad. Miyoo uses SDL1 codes that
+ * look odd on PC (Space=A, LCtrl=B…); the letter aliases are for desktop testing. */
 static int map_scancode(SDLKey key) {
     switch (key) {
     case SDLK_UP: return PP_KEY_UP;
@@ -20,7 +31,7 @@ static int map_scancode(SDLKey key) {
     case SDLK_RETURN: /* Start */ return PP_KEY_START;
     case SDLK_RCTRL: /* Select */ return PP_KEY_SELECT;
     case SDLK_ESCAPE: /* Menu */ return PP_KEY_MENU;
-    /* Desktop aliases */
+    /* Desktop aliases (see README) */
     case SDLK_z: return PP_KEY_A;
     case SDLK_x: return PP_KEY_B;
     case SDLK_a: return PP_KEY_Y;
@@ -48,7 +59,7 @@ void input_handle_event(InputState *in, const SDL_Event *ev) {
     int k = map_scancode(ev->key.keysym.sym);
     if (k < 0) return;
     if (ev->type == SDL_KEYDOWN) {
-        /* SDL1 auto-repeats KEYDOWN; only treat first edge as pressed */
+        /* SDL1 auto-repeats KEYDOWN; only treat first edge as pressed. */
         if (!in->down[k]) {
             in->pressed[k] = true;
             in->repeat[k] = true;
@@ -67,6 +78,7 @@ void input_end_frame(InputState *in, Uint32 dt_ms) {
         if (!in->down[i]) continue;
         in->hold_ms[i] += dt_ms;
         if (in->hold_ms[i] >= HOLD_DELAY_MS) {
+            /* Fire repeat roughly every HOLD_REPEAT_MS after the initial delay. */
             Uint32 after = in->hold_ms[i] - HOLD_DELAY_MS;
             if (after % HOLD_REPEAT_MS < dt_ms) in->repeat[i] = true;
         }

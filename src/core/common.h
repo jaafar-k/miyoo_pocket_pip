@@ -1,6 +1,13 @@
 #ifndef POCKETPIP_COMMON_H
 #define POCKETPIP_COMMON_H
 
+/*
+ * Shared constants + types pulled in by almost every .c file.
+ *
+ * Web analogy: a mix of "env config" (screen size, FPS) and TypeScript types
+ * (TabId, Settings). Keep this header light — no heavy logic beyond tiny inlines.
+ */
+
 #include <SDL/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +20,7 @@
 #include <errno.h>
 #include <sys/stat.h>
 
+/* Windows vs POSIX: mkdir and path separators differ; we normalize here. */
 #ifdef _WIN32
 #include <direct.h>
 #include <io.h>
@@ -25,13 +33,14 @@
 #define PATH_SEP '/'
 #endif
 
+/* Fixed framebuffer — Miyoo Mini logical resolution (and desktop window). */
 #define PP_W 640
 #define PP_H 480
 #define PP_FPS 30
 #define PP_APP_VERSION "1.0"
 #define PP_MAX_PATH 512
 #define PP_MAX_LINE 1024
-#define PP_MAX_TEXT 8192
+#define PP_MAX_TEXT 8192   /* journal / note body cap */
 #define PP_MAX_NAME 128
 #define PP_MAX_LAPS 32
 #define PP_MAX_HISTORY 32
@@ -42,6 +51,7 @@
 #define PP_MAX_GROUPS 16
 #define PP_MAX_GROUP_NAME 32
 
+/* Top-bar tabs, left → right. Order matches ScreenFns registration in app.c. */
 typedef enum {
     TAB_TIME = 0,
     TAB_CAL,
@@ -49,6 +59,7 @@ typedef enum {
     TAB_NOTES,
     TAB_QUESTS,
     TAB_CALC,
+    TAB_PLAY,
     TAB_SYSTEM,
     TAB_COUNT
 } TabId;
@@ -65,9 +76,14 @@ typedef enum {
 } ThemeId;
 
 typedef struct {
-    int y, m, d; /* 1-based month/day */
+    int y, m, d; /* 1-based month/day (like Date, but no time component) */
 } DateYMD;
 
+/*
+ * Persisted user preferences (settings.cfg).
+ * Hijri can be AUTO (civil calendar + day offset) or MANUAL (anchor a Gregorian
+ * day to a specific Hijri Y/M/D and count from there).
+ */
 typedef struct {
     ThemeId theme;
     int hijri_enabled; /* 0=hide all Hijri UI/features, 1=on */

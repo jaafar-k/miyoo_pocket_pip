@@ -1,3 +1,7 @@
+/*
+ * Date conversions + EN/AR formatters used by TIME, CAL, JOURNAL, SYS.
+ * See date_hijri.h for the JDN / civil-Hijri mental model.
+ */
 #include "date_hijri.h"
 #include "utf8.h"
 
@@ -44,6 +48,7 @@ int date_days_in_month(int y, int m) {
     return mdays[m];
 }
 
+/* Gregorian → Julian Day Number (Fliegel–Van Flandern style integer math). */
 long date_to_jdn(int y, int m, int d) {
     int a = (14 - m) / 12;
     int yy = y + 4800 - a;
@@ -69,7 +74,7 @@ int date_weekday(int y, int m, int d) {
     return (int)((j + 1) % 7);
 }
 
-/* Kuwaiti algorithm (civil Islamic) */
+/* Kuwaiti algorithm (civil Islamic) — tabular months, not moon observation. */
 static void g2h_raw(int gy, int gm, int gd, int *hy, int *hm, int *hd) {
     long jd = date_to_jdn(gy, gm, gd);
     long l = jd - 1948439 + 10632;
@@ -110,6 +115,7 @@ int hijri_days_in_month(int hy, int hm) {
     return (int)(date_to_jdn(y2, m2, d2) - date_to_jdn(y1, m1, d1));
 }
 
+/* AUTO: civil Hijri + offset. MANUAL: day delta from the anchored Gregorian↔Hijri pair. */
 void settings_gregorian_to_hijri(const Settings *s, int gy, int gm, int gd,
                                  int *hy, int *hm, int *hd) {
     if (!s || !s->hijri_manual) {

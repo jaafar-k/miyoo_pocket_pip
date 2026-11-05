@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
-"""Bake 29LT Adir Arabic into font_book.h (HarfBuzz-shaped, true metrics, 4-bit AA).
-Latin uses the CRT bitmap font in gfx.c — do not bake Libron here."""
+"""Bake 29LT Adir Arabic into `src/core/font_book.h` for on-device drawing.
+
+Shapes glyphs with HarfBuzz, rasters with FreeType, packs 4-bit alpha bitmaps,
+and emits C arrays the firmware indexes at runtime. Run when the Adir OTF
+changes or you add/remove baked codepoints — Latin still uses the CRT bitmap
+font in gfx.c (do not bake Libron here).
+"""
 from pathlib import Path
 
 import freetype
@@ -15,22 +20,28 @@ OUT = ROOT / "src" / "core" / "font_book.h"
 H = 18
 PX_AR = 15
 
-# One Adir bake per UI font size (1x, 1.5x, 2x) so glyphs are never resampled
+# One Adir bake per UI font size (1x, 1.5x, 2x) so glyphs are never resampled at draw time
 AR_SCALES = [(1, 1), (3, 2), (2, 1)]
-TATWEEL = "\u0640"
-AR_BASES = list(range(0x0621, 0x064B))
-LAMALEF_ALEFS = [0x0622, 0x0623, 0x0625, 0x0627]
+TATWEEL = "\u0640"  # kashida — used as a neighbor to force contextual forms
+AR_BASES = list(range(0x0621, 0x064B))  # Arabic letters (Hamza … Yeh), no harakat
+LAMALEF_ALEFS = [0x0622, 0x0623, 0x0625, 0x0627]  # ا variants that ligate with ل
 
 
 class Glyph:
-    """Ink bitmap relative to pen origin on the baseline."""
+    """Ink bitmap relative to pen origin on the baseline.
+
+    left/top are bearing offsets; adv is the pen advance after this glyph.
+    """
 
     def __init__(self, img: Image.Image | None, left: int, top: int, adv: int):
         self.img, self.left, self.top, self.adv = img, left, top, adv
 
 
 class AdirBaker:
+    """HarfBuzz shapes; FreeType rasters. One baker = one pixel size."""
+
     def __init__(self, path: Path, px: float):
+        # FreeType/HarfBuzz sizes are in 26.6 fixed-point (px * 64).
         self.px26 = int(round(px * 64))
         self.font = hb.Font(hb.Face(hb.Blob.from_file_path(str(path))))
         self.font.scale = (self.px26, self.px26)
@@ -38,6 +49,7 @@ class AdirBaker:
         self.ft.set_char_size(self.px26)
 
     def shape(self, text: str):
+        """Return (glyph_info, glyph_position) pairs after Arabic shaping."""
         buf = hb.Buffer()
         buf.add_str(text)
         buf.guess_segment_properties()
@@ -45,13 +57,18 @@ class AdirBaker:
         return list(zip(buf.glyph_infos, buf.glyph_positions))
 
     def composite(self, text: str, clusters: set[int]) -> Glyph:
-        """Render glyphs of `text` whose cluster is in `clusters`, exactly as HarfBuzz positions them."""
+        """Render glyphs of `text` whose cluster is in `clusters`, exactly as HarfBuzz positions them.
+
+        Cluster filtering lets us bake one logical letter from a multi-char
+        context string (e.g. only the medial form inside tatweel+letter+tatweel).
+        """
         canvas = Image.new("L", (self.px26 // 8, self.px26 // 8), 0)
-        ox, oy = canvas.width // 4, canvas.height // 2
+        ox, oy = canvas.width // 4, canvas.height // 2  # origin near center so ink can go any direction
         pen = 0
         for info, pos in self.shape(text):
             if info.cluster not in clusters:
                 continue
+            # Place glyph at running pen + HarfBuzz offset (also 26.6).
             vec = freetype.Vector(pen + pos.x_offset, pos.y_offset)
             self.ft.set_transform(freetype.Matrix(0x10000, 0, 0, 0x10000), vec)
             self.ft.load_glyph(info.codepoint, freetype.FT_LOAD_RENDER | freetype.FT_LOAD_NO_HINTING)
@@ -60,49 +77,57 @@ class AdirBaker:
             if bm.width and bm.rows:
                 src = Image.new("L", (bm.width, bm.rows), 0)
                 data = bytes(bm.buffer)
+                # pitch may pad rows; copy only bm.width bytes per row into the PIL image.
                 for row in range(bm.rows):
                     line = data[row * bm.pitch : row * bm.pitch + bm.width]
                     src.paste(Image.frombytes("L", (bm.width, 1), line), (0, row))
                 dst = (ox + slot.bitmap_left, oy - slot.bitmap_top)
                 region = canvas.crop((*dst, dst[0] + bm.width, dst[1] + bm.rows))
+                # lighter = max — overlapping AA edges don't punch holes.
                 canvas.paste(ImageChops.lighter(region, src), dst)
             pen += pos.x_advance
         adv = int(round(pen / 64))
         bbox = canvas.getbbox()
         if not bbox:
             return Glyph(None, 0, 0, adv)
+        # Rebase crop so left/top are relative to the pen origin (ox, oy).
         return Glyph(canvas.crop(bbox), bbox[0] - ox, oy - bbox[1], adv)
 
     def letter_forms(self, cp: int) -> list[Glyph]:
-        """[iso, final, initial, medial] picked from real Adir contextual shaping."""
+        """[iso, final, initial, medial] picked from real Adir contextual shaping.
+
+        Tatweel neighbors force joining without baking every letter pair.
+        """
         c = chr(cp)
         if cp == 0x0640:
             g = self.composite(c, {0})
             return [g, g, g, g]
         return [
-            self.composite(c, {0}),
-            self.composite(TATWEEL + c, {1}),
-            self.composite(c + TATWEEL, {0}),
-            self.composite(TATWEEL + c + TATWEEL, {1}),
+            self.composite(c, {0}),                 # isolated
+            self.composite(TATWEEL + c, {1}),       # final (joined from right)
+            self.composite(c + TATWEEL, {0}),       # initial (joins to left)
+            self.composite(TATWEEL + c + TATWEEL, {1}),  # medial
         ]
 
     def lamalef(self, alef: int) -> list[Glyph]:
+        """Lam+alef ligatures: isolated and final (the two forms Adir needs)."""
         s = "\u0644" + chr(alef)
         return [self.composite(s, {0, 1}), self.composite(TATWEEL + s, {1, 2})]
 
     def single(self, cp: int) -> Glyph:
+        """Non-joining glyph (digits, punctuation) — one isolated bake."""
         return self.composite(chr(cp), {0})
 
 
 def bake_arabic(px: float) -> list[Glyph]:
-    """Glyph order must match ADIR_* indices in gfx.c."""
+    """Glyph order must match ADIR_* indices in gfx.c — reorder here and there together."""
     baker = AdirBaker(FONT_ARAB, px)
     glyphs: list[Glyph] = []
     for cp in AR_BASES:
         glyphs += baker.letter_forms(cp)
     for alef in LAMALEF_ALEFS:
         glyphs += baker.lamalef(alef)
-    glyphs += [baker.single(0x0660 + d) for d in range(10)]
+    glyphs += [baker.single(0x0660 + d) for d in range(10)]  # Eastern Arabic digits ٠–٩
     # Arabic punct + ASCII forms for Hijri/events/prayer times (mapped in gfx)
     glyphs += [
         baker.single(cp)
@@ -117,7 +142,10 @@ def bake_arabic(px: float) -> list[Glyph]:
 
 
 def pack4(img: Image.Image) -> list[int]:
-    """4-bit alpha, rows padded to whole bytes, low nibble = left pixel."""
+    """4-bit alpha, rows padded to whole bytes, low nibble = left pixel.
+
+    Maps 0–255 → 0–15 with +8/17 rounding; two pixels per byte saves ROM.
+    """
     px = img.load()
     out = []
     for y in range(img.height):
@@ -132,6 +160,7 @@ def main() -> None:
     if not FONT_ARAB.is_file():
         raise SystemExit(f"Need:\n  {FONT_ARAB}")
 
+    # Bake three sizes; pick a baseline that keeps ascenders inside the UI cell.
     sizes = []
     for num, den in AR_SCALES:
         glyphs = bake_arabic(PX_AR * num / den)
@@ -144,6 +173,7 @@ def main() -> None:
             print(f"note: {num}/{den}x Arabic descends {baseline + below - cell_h}px below the cell")
         sizes.append((cell_h, baseline, glyphs))
 
+    # Flatten all glyph bitmaps into one ADIR_BITS blob; each AdirGlyph.off indexes into it.
     bits: list[int] = []
     rows = []
     for cell_h, baseline, glyphs in sizes:
@@ -153,7 +183,7 @@ def main() -> None:
                 entries.append(f"{{{len(bits)},{g.left},{g.top},{g.img.width},{g.img.height},{g.adv}}}")
                 bits += pack4(g.img)
             else:
-                entries.append(f"{{0,0,0,0,0,{g.adv}}}")
+                entries.append(f"{{0,0,0,0,0,{g.adv}}}")  # empty ink, advance only
         rows.append(entries)
 
     n_glyphs = len(sizes[0][2])

@@ -1,6 +1,14 @@
 #ifndef POCKETPIP_TIMEKEEP_H
 #define POCKETPIP_TIMEKEEP_H
 
+/*
+ * Stopwatch + countdown + alarms — shared across tabs (owned by App).
+ *
+ * TIME screen is the UI; this module owns the timers so switching tabs doesn't
+ * pause them. Persistence (timekeep.cfg) bridges app relaunch via wall-clock
+ * deadlines where needed.
+ */
+
 #include "common.h"
 #include "storage.h"
 
@@ -16,7 +24,7 @@ typedef struct {
     int hour; /* 0..23 */
     int min;  /* 0..59 */
     int enabled;
-    int last_fired_ymd; /* YYYYMMDD; 0 = never */
+    int last_fired_ymd; /* YYYYMMDD; 0 = never — avoids re-firing all day */
 } TkAlarm;
 
 typedef struct {
@@ -40,7 +48,7 @@ typedef struct {
     TkAlarm alarms[PP_MAX_ALARMS];
     int alarm_count;
 
-    /* Active alert (beep + chrome flash) until dismissed */
+    /* Active alert (beep + chrome flash) until dismissed with START */
     TkAlert alert;
     int alert_alarm_idx;
     Uint32 alert_last_beep;

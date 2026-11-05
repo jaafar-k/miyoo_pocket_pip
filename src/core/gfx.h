@@ -1,6 +1,16 @@
 #ifndef POCKETPIP_GFX_H
 #define POCKETPIP_GFX_H
 
+/*
+ * Software renderer on top of an SDL 1.2 Surface (640×480).
+ *
+ * Think canvas 2D without a retained scene graph: clear → draw primitives/text →
+ * post-process (vignette, scanlines) → Flip. Colors are 0xRRGGBB; we MapRGB
+ * into whatever pixel format the surface actually uses (16-bit desktop / 32 Miyoo).
+ *
+ * Text: baked 8×8 CRT for Latin, 29LT Adir (from font_book.h) for Arabic.
+ */
+
 #include "common.h"
 #include "theme.h"
 

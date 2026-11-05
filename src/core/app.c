@@ -1,7 +1,18 @@
+/*
+ * App lifecycle + main loop.
+ *
+ * Frame pipeline (like requestAnimationFrame):
+ *   1. Cap to PP_FPS with SDL_Delay
+ *   2. Poll SDL events → InputState
+ *   3. If VKB open: only the keyboard gets input; else handle global L/R tabs + screen update
+ *   4. Draw active screen, then VKB / status tick overlays
+ *   5. Flip the SDL surface
+ */
 #include "app.h"
 #include "ui.h"
 #include "audio.h"
 
+/* Hint strip under the chrome — kept in sync with README controls. */
 const char *app_tab_hints(TabId tab) {
     switch (tab) {
     case TAB_TIME: return "L/R:TAB  Y:MODE  A:ACTION  X:LAP/ADD  START:DISMISS  MENU:QUIT";
@@ -10,11 +21,13 @@ const char *app_tab_hints(TabId tab) {
     case TAB_NOTES: return "L2:PIN  R2:GRP  L/R:FILTER  Y:NEW  SELECT:DEL";
     case TAB_QUESTS: return "A:TOGGLE  Y:NEW  X:EDIT  R2:DUE  SELECT:DEL  L/R:TAB";
     case TAB_CALC: return "D-PAD:MOVE  A:KEY  Y:CLEAR  X:HISTORY  MENU:QUIT";
+    case TAB_PLAY: return "UP/DN:ITEM  A:PLAY  B:BACK  MENU:QUIT";
     case TAB_SYSTEM: return "UP/DN:ITEM  L/R:VALUE  A:APPLY  MENU:QUIT";
     default: return "MENU:QUIT";
     }
 }
 
+/* Rebuild ThemeColors + push scanlines/fonts into Gfx after a SYS change. */
 void app_apply_theme(App *app) {
     theme_apply(app->settings.theme, app->settings.brightness, &app->theme);
     gfx_set_theme(&app->gfx, &app->theme, app->settings.scanlines, app->settings.vignette);
@@ -26,6 +39,7 @@ void app_save_settings(App *app) {
     storage_save_settings(&app->storage, &app->settings);
 }
 
+/* Show a short Pip-Boy-style flash (SAVED, etc.) in the top-right corner. */
 void app_flash_status(App *app, const char *msg) {
     if (!msg || !msg[0]) {
         app->status_tick[0] = 0;
@@ -45,6 +59,7 @@ void app_draw_status_tick(App *app) {
     if (((app->status_tick_until - app->ticks) / 150) & 1) return;
 
     Gfx *g = &app->gfx;
+    /* Temporarily bump font so the tick stays readable regardless of SYS size. */
     int saved_scale = g->font_scale, saved_en = g->en_px, saved_ar = g->ar_px;
     gfx_set_fonts(g, 2, 12, 30);
     int tw = gfx_text_w(g, app->status_tick, 1);
@@ -64,6 +79,7 @@ bool app_init(App *app, const char *argv0) {
 
     if (!gfx_init(&app->gfx, "Miyoo PocketPip")) return false;
     if (!audio_init()) {
+        /* Non-fatal: device still usable without countdown beeps. */
         fprintf(stderr, "audio init failed (countdown beeps disabled)\n");
     }
     input_init(&app->input);
@@ -74,14 +90,17 @@ bool app_init(App *app, const char *argv0) {
     timekeep_load(&app->timekeep, &app->storage);
     app_apply_theme(app);
 
+    /* Wire tab ids → screen modules (order must match TabId enum). */
     screen_time_register(&app->screens[TAB_TIME]);
     screen_cal_register(&app->screens[TAB_CAL]);
     screen_journal_register(&app->screens[TAB_JOURNAL]);
     screen_notes_register(&app->screens[TAB_NOTES]);
     screen_quests_register(&app->screens[TAB_QUESTS]);
     screen_calc_register(&app->screens[TAB_CALC]);
+    screen_play_register(&app->screens[TAB_PLAY]);
     screen_system_register(&app->screens[TAB_SYSTEM]);
 
+    /* enter() all tabs once so they can load files / cache lists up front. */
     for (int i = 0; i < TAB_COUNT; i++) {
         if (app->screens[i].enter) app->screens[i].enter(app);
     }
@@ -98,6 +117,7 @@ void app_shutdown(App *app) {
     gfx_shutdown(&app->gfx);
 }
 
+/* Status-bar clock text; while an alarm/countdown fires, show that label instead. */
 static void update_clock_str(App *app) {
     const char *alert = timekeep_alert_label(&app->timekeep);
     if (alert) {
@@ -141,6 +161,7 @@ static bool boot_splash_skip(const InputState *in) {
            input_pressed(in, PP_KEY_START) || input_pressed(in, PP_KEY_SELECT);
 }
 
+/* Shared FPS limiter used by boot/quit splash mini-loops. */
 static void splash_frame_delay(Uint32 *last, Uint32 *now, Uint32 *dt) {
     *now = SDL_GetTicks();
     *dt = *now - *last;
@@ -175,6 +196,7 @@ static void app_boot_splash(App *app) {
             app->running = false;
             break;
         }
+        /* Any face button skips the current phase early. */
         if (boot_splash_skip(&app->input) || (now - phase_start) >= PHASE_MS) {
             phase++;
             phase_start = now;
@@ -233,6 +255,7 @@ void app_run(App *app) {
     app_boot_splash(app);
     Uint32 last = SDL_GetTicks();
     while (app->running) {
+        /* --- timing: aim for a steady PP_FPS --- */
         Uint32 now = SDL_GetTicks();
         Uint32 dt = now - last;
         if (dt < (1000 / PP_FPS)) {
@@ -245,6 +268,7 @@ void app_run(App *app) {
         timekeep_tick(&app->timekeep, app->ticks);
         update_clock_str(app);
 
+        /* --- input: SDL events → edge-triggered bits --- */
         input_begin_frame(&app->input);
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
@@ -253,6 +277,7 @@ void app_run(App *app) {
         }
         input_end_frame(&app->input, dt);
 
+        /* VKB is modal: screens don't see presses while it's up. */
         if (app->vkb.active) {
             vkb_update(&app->vkb, &app->input);
         } else {
@@ -264,6 +289,7 @@ void app_run(App *app) {
                 timekeep_dismiss_alert(&app->timekeep);
                 skip_update = true;
             }
+            /* L/R cycle tabs; skip_update avoids the new tab also eating the press. */
             if (input_pressed(&app->input, PP_KEY_L)) {
                 app->tab = (TabId)((app->tab + TAB_COUNT - 1) % TAB_COUNT);
                 skip_update = true;
@@ -272,6 +298,7 @@ void app_run(App *app) {
                 app->tab = (TabId)((app->tab + 1) % TAB_COUNT);
                 skip_update = true;
             }
+            /* CAL sets this flag + focus_date; we hop to JOURNAL next frame. */
             if (app->open_journal_for_focus) {
                 app->open_journal_for_focus = false;
                 app->tab = TAB_JOURNAL;
@@ -280,6 +307,7 @@ void app_run(App *app) {
                 app->screens[app->tab].update(app, dt);
         }
 
+        /* --- draw: screen → optional VKB → status tick → flip --- */
         gfx_begin(&app->gfx);
         if (app->screens[app->tab].draw) app->screens[app->tab].draw(app);
         if (app->vkb.active) vkb_draw(&app->gfx, &app->vkb);

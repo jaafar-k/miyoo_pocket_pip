@@ -1,0 +1,573 @@
+/*
+ * screen_play.c — Mini-games hub (ROBCO word lock, Snake, 2048, Morse).
+ *
+ * enter/update/draw page with an inner mode switch (menu → game). All game
+ * state lives in one static S (like several components sharing a store).
+ * B returns to menu. No disk I/O except Morse's temporary VKB buffer.
+ */
+#include "../core/app.h"
+#include "../core/ui.h"
+
+enum {
+    PLAY_MENU = 0,
+    PLAY_ROBCO,
+    PLAY_SNAKE,
+    PLAY_2048,
+    PLAY_MORSE
+};
+
+enum { MENU_N = 4, ROBCO_WORDS = 12, ROBCO_TRIES = 4 };
+enum { SN_W = 20, SN_H = 14, SN_MAX = SN_W * SN_H };
+enum { G2048_N = 4 };
+
+static const char *MENU_LABELS[MENU_N] = {
+    "ROBCO LOCK",
+    "SNAKE",
+    "2048",
+    "MORSE"
+};
+
+/* 5-letter terminals for ROBCO */
+static const char *ROBCO_POOL[] = {
+    "VAULT", "POWER", "ROBOT", "STEEL", "PIPBO", "RADIO", "FORCE",
+    "LASER", "AMBER", "GREEN", "QUEST", "NOTES", "CLOCK", "HIJRI",
+    "PANEL", "TERMS", "LOCKS", "CODES", "WIRES", "CHIPS", "BYTES",
+    "DRIVE", "FLASH", "SOLID", "CRISP", "BRISK", "BLAZE", "SPARK"
+};
+enum { ROBCO_POOL_N = (int)(sizeof(ROBCO_POOL) / sizeof(ROBCO_POOL[0])) };
+
+static const char *MORSE_AZ[26] = {
+    ".-", "-...", "-.-.", "-..", ".", "..-.", "--.", "....", "..", ".---",
+    "-.-", ".-..", "--", "-.", "---", ".--.", "--.-", ".-.", "...", "-",
+    "..-", "...-", ".--", "-..-", "-.--", "--.."
+};
+static const char *MORSE_09[10] = {
+    "-----", ".----", "..---", "...--", "....-",
+    ".....", "-....", "--...", "---..", "----."
+};
+
+static struct {
+    int mode;
+    int menu_sel;
+    /* ROBCO */
+    char rob_words[ROBCO_WORDS][6];
+    int rob_pass;       /* index of password */
+    int rob_sel;
+    int rob_tries;
+    int rob_likeness[ROBCO_WORDS]; /* -1 unknown, else 0..5 */
+    bool rob_won;
+    bool rob_lost;
+    /* Snake */
+    int sn_x[SN_MAX], sn_y[SN_MAX];
+    int sn_len;
+    int sn_dx, sn_dy;
+    int sn_fx, sn_fy;
+    int sn_score;
+    Uint32 sn_acc;
+    bool sn_dead;
+    bool sn_paused;
+    /* 2048 */
+    int g48[G2048_N][G2048_N];
+    int g48_score;
+    bool g48_over;
+    /* Morse */
+    bool morse_enc; /* true=encode text→morse, false=decode */
+    char morse_in[128];
+    char morse_out[512];
+    bool morse_edit;
+} S;
+
+static int likeness(const char *a, const char *b) {
+    int n = 0;
+    for (int i = 0; a[i] && b[i]; i++)
+        if (a[i] == b[i]) n++;
+    return n;
+}
+
+/* Fallout-style terminal: pick password among words; A guesses → likeness. */
+static void robco_start(void) {
+    /* shuffle pool indices */
+    int idx[ROBCO_POOL_N];
+    for (int i = 0; i < ROBCO_POOL_N; i++) idx[i] = i;
+    for (int i = ROBCO_POOL_N - 1; i > 0; i--) {
+        int j = rand() % (i + 1);
+        int t = idx[i]; idx[i] = idx[j]; idx[j] = t;
+    }
+    for (int i = 0; i < ROBCO_WORDS; i++) {
+        snprintf(S.rob_words[i], 6, "%s", ROBCO_POOL[idx[i]]);
+        S.rob_likeness[i] = -1;
+    }
+    S.rob_pass = rand() % ROBCO_WORDS;
+    S.rob_sel = 0;
+    S.rob_tries = ROBCO_TRIES;
+    S.rob_won = false;
+    S.rob_lost = false;
+}
+
+static void snake_place_food(void) {
+    for (int n = 0; n < 200; n++) {
+        int fx = rand() % SN_W, fy = rand() % SN_H;
+        bool hit = false;
+        for (int i = 0; i < S.sn_len; i++)
+            if (S.sn_x[i] == fx && S.sn_y[i] == fy) { hit = true; break; }
+        if (!hit) { S.sn_fx = fx; S.sn_fy = fy; return; }
+    }
+    S.sn_fx = 0; S.sn_fy = 0;
+}
+
+static void snake_start(void) {
+    S.sn_len = 3;
+    S.sn_x[0] = SN_W / 2; S.sn_y[0] = SN_H / 2;
+    S.sn_x[1] = S.sn_x[0] - 1; S.sn_y[1] = S.sn_y[0];
+    S.sn_x[2] = S.sn_x[0] - 2; S.sn_y[2] = S.sn_y[0];
+    S.sn_dx = 1; S.sn_dy = 0;
+    S.sn_score = 0;
+    S.sn_acc = 0;
+    S.sn_dead = false;
+    S.sn_paused = false;
+    snake_place_food();
+}
+
+/* One grid tick: move head, grow on food, die on wall/self. */
+static void snake_step(void) {
+    if (S.sn_dead || S.sn_paused) return;
+    int nx = S.sn_x[0] + S.sn_dx;
+    int ny = S.sn_y[0] + S.sn_dy;
+    if (nx < 0 || ny < 0 || nx >= SN_W || ny >= SN_H) { S.sn_dead = true; return; }
+    for (int i = 0; i < S.sn_len; i++)
+        if (S.sn_x[i] == nx && S.sn_y[i] == ny) { S.sn_dead = true; return; }
+    for (int i = S.sn_len; i > 0; i--) {
+        S.sn_x[i] = S.sn_x[i - 1];
+        S.sn_y[i] = S.sn_y[i - 1];
+    }
+    S.sn_x[0] = nx; S.sn_y[0] = ny;
+    if (nx == S.sn_fx && ny == S.sn_fy) {
+        if (S.sn_len < SN_MAX - 1) S.sn_len++;
+        S.sn_score += 10;
+        snake_place_food();
+    }
+}
+
+static void g48_spawn(void) {
+    int empty[G2048_N * G2048_N][2], n = 0;
+    for (int r = 0; r < G2048_N; r++)
+        for (int c = 0; c < G2048_N; c++)
+            if (!S.g48[r][c]) { empty[n][0] = r; empty[n][1] = c; n++; }
+    if (!n) return;
+    int i = rand() % n;
+    S.g48[empty[i][0]][empty[i][1]] = (rand() % 10 == 0) ? 4 : 2;
+}
+
+static bool g48_can_move(void) {
+    for (int r = 0; r < G2048_N; r++)
+        for (int c = 0; c < G2048_N; c++) {
+            if (!S.g48[r][c]) return true;
+            if (c + 1 < G2048_N && S.g48[r][c] == S.g48[r][c + 1]) return true;
+            if (r + 1 < G2048_N && S.g48[r][c] == S.g48[r + 1][c]) return true;
+        }
+    return false;
+}
+
+static void g48_start(void) {
+    memset(S.g48, 0, sizeof(S.g48));
+    S.g48_score = 0;
+    S.g48_over = false;
+    g48_spawn();
+    g48_spawn();
+}
+
+/* Core 2048: slide/merge one line left; other dirs rotate into this. */
+static bool g48_line_left(int *line) {
+    int tmp[G2048_N], n = 0;
+    bool changed = false;
+    for (int i = 0; i < G2048_N; i++) if (line[i]) tmp[n++] = line[i];
+    while (n < G2048_N) tmp[n++] = 0;
+    for (int i = 0; i < G2048_N - 1; i++) {
+        if (tmp[i] && tmp[i] == tmp[i + 1]) {
+            tmp[i] *= 2;
+            S.g48_score += tmp[i];
+            for (int j = i + 1; j < G2048_N - 1; j++) tmp[j] = tmp[j + 1];
+            tmp[G2048_N - 1] = 0;
+        }
+    }
+    for (int i = 0; i < G2048_N; i++) {
+        if (line[i] != tmp[i]) changed = true;
+        line[i] = tmp[i];
+    }
+    return changed;
+}
+
+static void g48_move(int dx, int dy) {
+    if (S.g48_over) return;
+    bool moved = false;
+    if (dx < 0) { /* left */
+        for (int r = 0; r < G2048_N; r++)
+            if (g48_line_left(S.g48[r])) moved = true;
+    } else if (dx > 0) { /* right */
+        for (int r = 0; r < G2048_N; r++) {
+            int line[G2048_N];
+            for (int c = 0; c < G2048_N; c++) line[c] = S.g48[r][G2048_N - 1 - c];
+            if (g48_line_left(line)) moved = true;
+            for (int c = 0; c < G2048_N; c++) S.g48[r][G2048_N - 1 - c] = line[c];
+        }
+    } else if (dy < 0) { /* up */
+        for (int c = 0; c < G2048_N; c++) {
+            int line[G2048_N];
+            for (int r = 0; r < G2048_N; r++) line[r] = S.g48[r][c];
+            if (g48_line_left(line)) moved = true;
+            for (int r = 0; r < G2048_N; r++) S.g48[r][c] = line[r];
+        }
+    } else if (dy > 0) { /* down */
+        for (int c = 0; c < G2048_N; c++) {
+            int line[G2048_N];
+            for (int r = 0; r < G2048_N; r++) line[r] = S.g48[G2048_N - 1 - r][c];
+            if (g48_line_left(line)) moved = true;
+            for (int r = 0; r < G2048_N; r++) S.g48[G2048_N - 1 - r][c] = line[r];
+        }
+    }
+    if (moved) {
+        g48_spawn();
+        if (!g48_can_move()) S.g48_over = true;
+    }
+}
+
+static const char *morse_for_ch(char c) {
+    if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+    if (c >= 'A' && c <= 'Z') return MORSE_AZ[c - 'A'];
+    if (c >= '0' && c <= '9') return MORSE_09[c - '0'];
+    if (c == ' ') return "/";
+    return NULL;
+}
+
+static char ch_for_morse(const char *code) {
+    for (int i = 0; i < 26; i++)
+        if (strcmp(MORSE_AZ[i], code) == 0) return (char)('A' + i);
+    for (int i = 0; i < 10; i++)
+        if (strcmp(MORSE_09[i], code) == 0) return (char)('0' + i);
+    if (strcmp(code, "/") == 0) return ' ';
+    return '?';
+}
+
+static void morse_refresh(void) {
+    S.morse_out[0] = 0;
+    if (S.morse_enc) {
+        size_t o = 0;
+        for (const char *p = S.morse_in; *p && o + 8 < sizeof(S.morse_out); p++) {
+            const char *m = morse_for_ch(*p);
+            if (!m) continue;
+            size_t n = strlen(m);
+            if (o) S.morse_out[o++] = ' ';
+            memcpy(S.morse_out + o, m, n);
+            o += n;
+            S.morse_out[o] = 0;
+        }
+    } else {
+        /* tokens: space-separated Morse; / = word space already a token */
+        char buf[128];
+        snprintf(buf, sizeof(buf), "%s", S.morse_in);
+        size_t o = 0;
+        char *tok = strtok(buf, " \t");
+        while (tok && o + 2 < sizeof(S.morse_out)) {
+            char c = ch_for_morse(tok);
+            S.morse_out[o++] = c;
+            S.morse_out[o] = 0;
+            tok = strtok(NULL, " \t");
+        }
+    }
+}
+
+static void morse_start(void) {
+    S.morse_enc = true;
+    S.morse_in[0] = 0;
+    S.morse_out[0] = 0;
+    S.morse_edit = false;
+}
+
+static void enter(App *app) {
+    (void)app;
+    static bool seeded;
+    if (!seeded) { srand((unsigned)time(NULL)); seeded = true; }
+    memset(&S, 0, sizeof(S));
+    S.mode = PLAY_MENU;
+    S.menu_sel = 0;
+}
+
+static void leave(App *app) {
+    if (app->vkb.active) vkb_close(&app->vkb); /* don't leave Morse mid-edit */
+}
+
+/* Switch "route" and reset that game's slice of S. */
+static void start_mode(int mode) {
+    S.mode = mode;
+    if (mode == PLAY_ROBCO) robco_start();
+    else if (mode == PLAY_SNAKE) snake_start();
+    else if (mode == PLAY_2048) g48_start();
+    else if (mode == PLAY_MORSE) morse_start();
+}
+
+static void update_menu(App *app) {
+    if (input_repeat(&app->input, PP_KEY_UP))
+        S.menu_sel = (S.menu_sel + MENU_N - 1) % MENU_N;
+    if (input_repeat(&app->input, PP_KEY_DOWN))
+        S.menu_sel = (S.menu_sel + 1) % MENU_N;
+    if (input_pressed(&app->input, PP_KEY_A) || input_pressed(&app->input, PP_KEY_START))
+        start_mode(S.menu_sel + 1); /* MENU_LABELS index → PLAY_* */
+}
+
+static void update_robco(App *app) {
+    const int cols = 2;
+    const int per = (ROBCO_WORDS + cols - 1) / cols;
+    if (input_pressed(&app->input, PP_KEY_B)) { S.mode = PLAY_MENU; return; }
+    if (input_pressed(&app->input, PP_KEY_Y)) { robco_start(); return; }
+    if (S.rob_won || S.rob_lost) return;
+    int col = S.rob_sel / per;
+    int row = S.rob_sel % per;
+    if (input_repeat(&app->input, PP_KEY_UP))
+        row = (row + per - 1) % per;
+    if (input_repeat(&app->input, PP_KEY_DOWN))
+        row = (row + 1) % per;
+    if (input_repeat(&app->input, PP_KEY_LEFT))
+        col = (col + cols - 1) % cols;
+    if (input_repeat(&app->input, PP_KEY_RIGHT))
+        col = (col + 1) % cols;
+    S.rob_sel = col * per + row;
+    if (input_pressed(&app->input, PP_KEY_A)) {
+        if (S.rob_sel == S.rob_pass) {
+            S.rob_won = true;
+            S.rob_likeness[S.rob_sel] = 5;
+        } else {
+            S.rob_likeness[S.rob_sel] = likeness(S.rob_words[S.rob_sel], S.rob_words[S.rob_pass]);
+            S.rob_tries--;
+            if (S.rob_tries <= 0) S.rob_lost = true;
+        }
+    }
+}
+
+static void update_snake(App *app, Uint32 dt) {
+    if (input_pressed(&app->input, PP_KEY_B)) { S.mode = PLAY_MENU; return; }
+    if (input_pressed(&app->input, PP_KEY_Y)) { snake_start(); return; }
+    if (input_pressed(&app->input, PP_KEY_A)) { S.sn_paused = !S.sn_paused; return; }
+    if (S.sn_dead) return;
+    /* no 180° reverse */
+    if (input_pressed(&app->input, PP_KEY_UP) && S.sn_dy == 0) { S.sn_dx = 0; S.sn_dy = -1; }
+    else if (input_pressed(&app->input, PP_KEY_DOWN) && S.sn_dy == 0) { S.sn_dx = 0; S.sn_dy = 1; }
+    else if (input_pressed(&app->input, PP_KEY_LEFT) && S.sn_dx == 0) { S.sn_dx = -1; S.sn_dy = 0; }
+    else if (input_pressed(&app->input, PP_KEY_RIGHT) && S.sn_dx == 0) { S.sn_dx = 1; S.sn_dy = 0; }
+    /* Fixed timestep accumulator (dt ms) — ~7 steps/sec independent of FPS. */
+    S.sn_acc += dt;
+    Uint32 step = 140;
+    while (S.sn_acc >= step) {
+        S.sn_acc -= step;
+        snake_step();
+    }
+}
+
+static void update_2048(App *app) {
+    if (input_pressed(&app->input, PP_KEY_B)) { S.mode = PLAY_MENU; return; }
+    if (input_pressed(&app->input, PP_KEY_Y)) { g48_start(); return; }
+    if (S.g48_over) return;
+    if (input_pressed(&app->input, PP_KEY_LEFT)) g48_move(-1, 0);
+    else if (input_pressed(&app->input, PP_KEY_RIGHT)) g48_move(1, 0);
+    else if (input_pressed(&app->input, PP_KEY_UP)) g48_move(0, -1);
+    else if (input_pressed(&app->input, PP_KEY_DOWN)) g48_move(0, 1);
+}
+
+/* Encode/decode helper; A opens VKB into morse_in, then morse_refresh(). */
+static void update_morse(App *app) {
+    if (S.morse_edit) {
+        if (!app->vkb.active) {
+            S.morse_edit = false;
+            if (!app->vkb.cancelled) morse_refresh();
+        }
+        return;
+    }
+    if (input_pressed(&app->input, PP_KEY_B)) { S.mode = PLAY_MENU; return; }
+    if (input_pressed(&app->input, PP_KEY_Y)) {
+        S.morse_enc = !S.morse_enc;
+        S.morse_in[0] = 0;
+        S.morse_out[0] = 0;
+        return;
+    }
+    if (input_pressed(&app->input, PP_KEY_A) || input_pressed(&app->input, PP_KEY_START)) {
+        const char *title = S.morse_enc ? "MORSE ENC" : "MORSE DEC (. - /)";
+        vkb_open(&app->vkb, title, S.morse_in, sizeof(S.morse_in));
+        S.morse_edit = true;
+    }
+}
+
+/* Dispatch by mode — like a nested <Routes> under the Play tab. */
+static void update(App *app, Uint32 dt) {
+    switch (S.mode) {
+    case PLAY_MENU:  update_menu(app); break;
+    case PLAY_ROBCO: update_robco(app); break;
+    case PLAY_SNAKE: update_snake(app, dt); break;
+    case PLAY_2048:  update_2048(app); break;
+    case PLAY_MORSE: update_morse(app); break;
+    }
+}
+
+static const char *hints_for_mode(void) {
+    switch (S.mode) {
+    case PLAY_ROBCO: return "D-PAD:WORD  A:ENTRY  Y:RESET  B:BACK";
+    case PLAY_SNAKE: return "D-PAD:MOVE  A:PAUSE  Y:RESET  B:BACK";
+    case PLAY_2048:  return "D-PAD:SLIDE  Y:RESET  B:BACK";
+    case PLAY_MORSE: return "A:EDIT  Y:ENC/DEC  B:BACK";
+    default: return "UP/DN:ITEM  A:PLAY  MENU:QUIT";
+    }
+}
+
+static void draw_menu(Gfx *g, int py) {
+    gfx_panel(g, 80, py, PP_W - 160, UI_CONTENT_H);
+    gfx_text(g, 100, py + 16, "SELECT PROGRAM", g->colors.accent, 1);
+    for (int i = 0; i < MENU_N; i++) {
+        char line[40];
+        snprintf(line, sizeof(line), "%d. %s", i + 1, MENU_LABELS[i]);
+        ui_draw_list_item(g, 100, py + 56 + i * 28, PP_W - 220, line, i == S.menu_sel);
+    }
+}
+
+static void draw_robco(Gfx *g, int py) {
+    const int cols = 2;
+    const int per = (ROBCO_WORDS + cols - 1) / cols;
+    const int panel_x = 16;
+    const int panel_w = PP_W - 32;
+    const int pad = 20;
+    const int hdr_h = 54;
+    const int foot_h = 34;
+    int text_h = gfx_line_h(g);
+
+    gfx_panel(g, panel_x, py, panel_w, UI_CONTENT_H);
+    gfx_text(g, panel_x + pad, py + 12, "ROBCO INDUSTRIES (TM) TERMLINK", g->colors.accent, 1);
+    char tries[32];
+    snprintf(tries, sizeof(tries), "ATTEMPTS REMAINING: %d", S.rob_tries);
+    gfx_text(g, panel_x + pad, py + 32, tries, g->colors.dim, 1);
+
+    int list_x = panel_x + pad;
+    int list_w = panel_w - pad * 2;
+    int list_top = py + hdr_h;
+    int list_h = UI_CONTENT_H - hdr_h - foot_h;
+    int col_w = list_w / cols;
+    int row_h = list_h / per;
+
+    for (int i = 0; i < ROBCO_WORDS; i++) {
+        int col = i / per, row = i % per;
+        int cell_x = list_x + col * col_w;
+        int cell_y = list_top + row * row_h;
+        int y = cell_y + (row_h - text_h) / 2;
+        char line[48];
+        unsigned hex = 0xF000 + (unsigned)(i * 7);
+        if (S.rob_likeness[i] >= 0)
+            snprintf(line, sizeof(line), "0x%04X  %s  [%d/5]", hex, S.rob_words[i], S.rob_likeness[i]);
+        else
+            snprintf(line, sizeof(line), "0x%04X  %s", hex, S.rob_words[i]);
+        Uint32 colc = (i == S.rob_sel) ? g->colors.accent : g->colors.text;
+        if (i == S.rob_sel) {
+            gfx_fill(g, cell_x + 2, cell_y + 2, col_w - 10, row_h - 4, g->colors.panel);
+            gfx_rect(g, cell_x + 2, cell_y + 2, col_w - 10, row_h - 4, g->colors.border);
+        }
+        gfx_text(g, cell_x + 10, y, line, colc, 1);
+    }
+
+    const char *msg = NULL;
+    if (S.rob_won) msg = "ACCESS GRANTED";
+    else if (S.rob_lost) msg = "TERMINAL LOCKED — Y:RESET";
+    if (msg) gfx_text_centered(g, PP_W / 2, py + UI_CONTENT_H - 24, msg, g->colors.accent, 1);
+}
+
+static void draw_snake(Gfx *g, int py) {
+    int cell = 20;
+    int gw = SN_W * cell, gh = SN_H * cell;
+    int ox = (PP_W - gw) / 2, oy = py + 8;
+    gfx_panel(g, ox - 8, oy - 8, gw + 16, gh + 40);
+    gfx_rect(g, ox, oy, gw, gh, g->colors.border);
+
+    char sc[32];
+    snprintf(sc, sizeof(sc), "SCORE %d", S.sn_score);
+    gfx_text(g, ox, oy + gh + 10, sc, g->colors.dim, 1);
+
+    for (int i = 0; i < S.sn_len; i++) {
+        int x = ox + S.sn_x[i] * cell, y = oy + S.sn_y[i] * cell;
+        gfx_fill(g, x + 1, y + 1, cell - 2, cell - 2,
+                 i == 0 ? g->colors.accent : g->colors.text);
+    }
+    gfx_fill(g, ox + S.sn_fx * cell + 3, oy + S.sn_fy * cell + 3, cell - 6, cell - 6, g->colors.accent);
+
+    if (S.sn_dead)
+        gfx_text_centered(g, PP_W / 2, oy + gh / 2, "GAME OVER — Y:RESET", g->colors.accent, 1);
+    else if (S.sn_paused)
+        gfx_text_centered(g, PP_W / 2, oy + gh / 2, "PAUSED", g->colors.accent, 1);
+}
+
+static void draw_2048(Gfx *g, int py) {
+    int cell = 70, gap = 8;
+    int gw = G2048_N * cell + (G2048_N + 1) * gap;
+    int ox = (PP_W - gw) / 2, oy = py + 24;
+    gfx_panel(g, ox - 12, py + 8, gw + 24, gw + 56);
+
+    char sc[40];
+    snprintf(sc, sizeof(sc), "SCORE %d", S.g48_score);
+    gfx_text_centered(g, PP_W / 2, py + 16, sc, g->colors.accent, 1);
+
+    for (int r = 0; r < G2048_N; r++) {
+        for (int c = 0; c < G2048_N; c++) {
+            int x = ox + gap + c * (cell + gap);
+            int y = oy + gap + r * (cell + gap);
+            gfx_rect(g, x, y, cell, cell, g->colors.dim);
+            if (!S.g48[r][c]) continue;
+            char n[8];
+            snprintf(n, sizeof(n), "%d", S.g48[r][c]);
+            gfx_text_centered(g, x + cell / 2, y + cell / 2 - 6, n, g->colors.accent, 1);
+        }
+    }
+    if (S.g48_over)
+        gfx_text_centered(g, PP_W / 2, oy + gw + 8, "GAME OVER — Y:RESET", g->colors.accent, 1);
+}
+
+static void draw_morse(Gfx *g, int py) {
+    gfx_panel(g, 40, py, PP_W - 80, UI_CONTENT_H);
+    gfx_text(g, 56, py + 12, S.morse_enc ? "MODE: ENCODE (text → morse)" : "MODE: DECODE (morse → text)",
+             g->colors.accent, 1);
+    gfx_text(g, 56, py + 40, "INPUT", g->colors.dim, 1);
+    gfx_fill(g, 56, py + 58, PP_W - 120, 60, g->colors.bg);
+    gfx_rect(g, 56, py + 58, PP_W - 120, 60, g->colors.border);
+    gfx_text_clipped(g, 64, py + 70, PP_W - 140,
+                     S.morse_in[0] ? S.morse_in : (S.morse_enc ? "(A to type text)" : "(A to type . - /)"),
+                     S.morse_in[0] ? g->colors.text : g->colors.dim, 1);
+
+    gfx_text(g, 56, py + 140, "OUTPUT", g->colors.dim, 1);
+    gfx_fill(g, 56, py + 158, PP_W - 120, 120, g->colors.bg);
+    gfx_rect(g, 56, py + 158, PP_W - 120, 120, g->colors.border);
+    if (S.morse_out[0])
+        ui_draw_text_body(g, 64, py + 166, PP_W - 140, 100, S.morse_out, -1, NULL);
+    else
+        gfx_text(g, 64, py + 178, "(empty)", g->colors.dim, 1);
+}
+
+static void draw(App *app) {
+    Gfx *g = &app->gfx;
+    const char *sub = "PLAY";
+    if (S.mode == PLAY_ROBCO) sub = "PLAY // ROBCO";
+    else if (S.mode == PLAY_SNAKE) sub = "PLAY // SNAKE";
+    else if (S.mode == PLAY_2048) sub = "PLAY // 2048";
+    else if (S.mode == PLAY_MORSE) sub = "PLAY // MORSE";
+
+    char title[48];
+    snprintf(title, sizeof(title), "POCKETPIP // %s", sub);
+    ui_draw_chrome(g, title, app->tab, app->status_clock, hints_for_mode());
+
+    int py = UI_CONTENT_Y;
+    switch (S.mode) {
+    case PLAY_MENU:  draw_menu(g, py); break;
+    case PLAY_ROBCO: draw_robco(g, py); break;
+    case PLAY_SNAKE: draw_snake(g, py); break;
+    case PLAY_2048:  draw_2048(g, py); break;
+    case PLAY_MORSE: draw_morse(g, py); break;
+    }
+}
+
+void screen_play_register(ScreenFns *s) {
+    s->enter = enter;
+    s->leave = leave;
+    s->update = update;
+    s->draw = draw;
+} /* ScreenFns vtable */

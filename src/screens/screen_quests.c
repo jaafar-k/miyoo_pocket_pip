@@ -1,3 +1,10 @@
+/*
+ * screen_quests.c — Tasks with optional due dates (ACTIVE / COMPLETE tabs).
+ *
+ * enter/update/draw page. Persisted via storage_save/load_quests. Mode enum
+ * is a mini state machine (list → confirm-delete / due editor). Title
+ * create/edit uses VKB (finish_vkb). A toggles done → item moves tabs.
+ */
 #include "../core/app.h"
 #include "../core/ui.h"
 
@@ -12,7 +19,7 @@ static struct {
     QuestsMode mode;
     Quest quests[PP_MAX_QUESTS];
     int count;
-    int view[PP_MAX_QUESTS];
+    int view[PP_MAX_QUESTS]; /* filtered/sorted indices into quests[] */
     int vcount;
     int sel;
     int tab; /* 0 active, 1 complete */
@@ -40,6 +47,7 @@ static int sel_abs(void) {
     return i;
 }
 
+/* Derived list for current sub-tab (like filtering todos by completed). */
 static void rebuild_view(void) {
     S.vcount = 0;
     for (int i = 0; i < S.count; i++) {
@@ -72,6 +80,7 @@ static void sort_active(void) {
     }
 }
 
+/* Write the in-memory quest list back to quests.txt. */
 static void persist(App *app) {
     storage_save_quests(&app->storage, S.quests, S.count);
 }
@@ -101,7 +110,7 @@ static void enter(App *app) {
 }
 
 static void leave(App *app) {
-    persist(app);
+    persist(app); /* flush on tab leave */
 }
 
 /* Quest titles mix CRT Latin + Adir Arabic — bump EN and size rows to Adir. */
@@ -190,6 +199,7 @@ static void open_due_editor(void) {
     S.mode = QM_EDIT_DUE;
 }
 
+/* VKB closed → create new quest or rename selected (creating flag picks path). */
 static void finish_vkb(App *app) {
     if (!S.awaiting_vkb) return;
     S.awaiting_vkb = false;
@@ -246,6 +256,7 @@ static void finish_vkb(App *app) {
     rebuild_view();
 }
 
+/* Modal: ON/OFF + Y/M/D fields; A commits onto quests[edit_qi]. */
 static void update_due_editor(App *app) {
     int *slot = NULL;
     int minv = 0, maxv = 1;
@@ -317,6 +328,7 @@ static void toggle_done(App *app) {
 
 static void update(App *app, Uint32 dt) {
     (void)dt;
+    /* Yield while VKB open; then modes gate like nested routes. */
     if (app->vkb.active) {
         S.awaiting_vkb = true;
         return;
@@ -345,7 +357,7 @@ static void update(App *app, Uint32 dt) {
         return;
     }
 
-    /* LIST */
+    /* LIST: browse, L/R flip ACTIVE↔COMPLETE, Y/X VKB title, R2 due, SELECT del. */
     if (input_repeat(&app->input, PP_KEY_UP) && S.vcount > 0)
         S.sel = ui_clamp(S.sel - 1, 0, S.vcount - 1);
     if (input_repeat(&app->input, PP_KEY_DOWN) && S.vcount > 0)
@@ -474,4 +486,4 @@ void screen_quests_register(ScreenFns *s) {
     s->leave = leave;
     s->update = update;
     s->draw = draw;
-}
+} /* ScreenFns vtable */

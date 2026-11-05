@@ -1,6 +1,17 @@
 #ifndef POCKETPIP_ARABIC_H
 #define POCKETPIP_ARABIC_H
 
+/*
+ * Arabic shaping for our bitmap font.
+ *
+ * Stored text is logical UTF-8 (what you type). Before drawing we:
+ *   1. pick Presentation Forms-B glyphs (isolated/final/initial/medial)
+ *   2. fold Lam+Alef into ligatures
+ *   3. reverse RTL runs so left-to-right blit order looks correct
+ *
+ * Web analogy: the browser does this via HarfBuzz; we do a minimal subset.
+ */
+
 #include <stddef.h>
 #include <stdbool.h>
 

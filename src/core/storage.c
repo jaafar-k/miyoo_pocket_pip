@@ -1,3 +1,8 @@
+/*
+ * Persistence helpers — plain text files, no SQL.
+ * settings.cfg is key=value lines; quests/notes_meta are simple custom formats.
+ * Battery/free-space probes are best-effort (Miyoo battery can fail; see todo.md).
+ */
 #include "storage.h"
 #include "date_hijri.h"
 
@@ -23,6 +28,7 @@ static void dirname_of(const char *path, char *out, size_t n) {
     out[len] = 0;
 }
 
+/* Derive data/ from the executable directory so SD-card installs stay portable. */
 bool storage_init(Storage *st, const char *argv0) {
     memset(st, 0, sizeof(*st));
     char base[PP_MAX_PATH];
@@ -46,6 +52,7 @@ bool storage_ensure_dirs(Storage *st) {
     return true;
 }
 
+/* Defaults first, then overlay whatever keys exist in settings.cfg. */
 bool storage_load_settings(Storage *st, Settings *s) {
     s->theme = THEME_GREEN;
     s->hijri_enabled = 1;
@@ -265,6 +272,7 @@ static const NoteInfo *meta_find(const NoteInfo *tmp, int n, const char *name) {
     return NULL;
 }
 
+/* Merge notes/\*.txt filenames with notes_meta.cfg (pins + groups). */
 bool storage_list_notes_info(Storage *st, NoteInfo *out, int max, int *count) {
     char names[PP_MAX_NOTES][PP_MAX_NAME];
     int nfiles = 0;
@@ -375,6 +383,7 @@ bool storage_notes_delete_meta(Storage *st, const char *name) {
     return storage_notes_save_meta(st, notes, w);
 }
 
+/* Format per line: done|YYYY-MM-DD|title  (middle field may be empty = no due). */
 bool storage_load_quests(Storage *st, Quest *out, int max, int *count) {
     if (count) *count = 0;
     if (!st || !out || !count || max <= 0) return false;
@@ -585,6 +594,7 @@ static void copy_tree(const char *src_dir, const char *dst_dir,
 #endif
 }
 
+/* Recursive copy data/ → backup/YYYYMMDD[_HHMMSS]/ for SD-card safety. */
 bool storage_backup_data(Storage *st, StorageBackupResult *out) {
     if (out) memset(out, 0, sizeof(*out));
     if (!st || !out) return false;

@@ -1,6 +1,12 @@
 #ifndef POCKETPIP_PRAY_TIMES_H
 #define POCKETPIP_PRAY_TIMES_H
 
+/*
+ * Prayer-time math (Tehran / Institute of Geophysics angles) + a small drawer.
+ * Inputs: Gregorian date, lat/lon from Settings, local TZ offset (DST-aware
+ * when the OS knows it). Outputs are minutes-from-midnight for each prayer.
+ */
+
 #include "common.h"
 #include "gfx.h"
 

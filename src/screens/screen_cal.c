@@ -1,15 +1,22 @@
+/*
+ * screen_cal.c — Month calendar with Gregorian/Hijri toggle + prayer footer.
+ *
+ * enter/update/draw page pattern. Selection syncs to app->focus_date so
+ * Journal can open the same day (shared "context" like a global store).
+ * jump_mode is a modal overlay for Y/M/D quick jump.
+ */
 #include "../core/app.h"
 #include "../core/ui.h"
 #include "../core/hijri_events.h"
 #include "../core/pray_times.h"
 
 static struct {
-    int view_y, view_m; /* Gregorian month being viewed (or Hijri when hijri_view) */
+    int view_y, view_m; /* month being viewed (Gregorian, or Hijri if hijri_view) */
     bool hijri_view;
-    int sel_d;
-    bool jump_mode;
-    int jump_field; /* 0=y 1=m 2=d */
-    int jy, jm, jd;
+    int sel_d;          /* selected day-of-month in current view */
+    bool jump_mode;     /* modal: edit Y/M/D then A to go */
+    int jump_field;     /* 0=y 1=m 2=d */
+    int jy, jm, jd;     /* jump editor working copy */
 } S;
 
 /* Resolve Hijri y/m/d for a day cell in the current view */
@@ -28,6 +35,7 @@ static void cell_hijri_md(App *app, int day, int *hm, int *hd) {
     cell_hijri_ymd(app, day, &hy, hm, hd);
 }
 
+/* Pull UI selection from shared focus_date (Hijri view converts first). */
 static void sync_sel_to_focus(App *app) {
     if (S.hijri_view) {
         int hy, hm, hd;
@@ -40,6 +48,7 @@ static void sync_sel_to_focus(App *app) {
     }
 }
 
+/* Push selection back into focus_date (always stored as Gregorian). */
 static void focus_from_sel(App *app) {
     if (S.hijri_view) {
         int gy, gm, gd;
@@ -82,8 +91,9 @@ static void enter(App *app) {
     sync_sel_to_focus(app);
 }
 
-static void leave(App *app) { (void)app; }
+static void leave(App *app) { (void)app; } /* focus_date already updated while browsing */
 
+/* Modal input handler — early-return from update() while jump_mode. */
 static void update_jump(App *app) {
     int *slot = S.jump_field == 0 ? &S.jy : (S.jump_field == 1 ? &S.jm : &S.jd);
     int maxv = S.jump_field == 0 ? 9999 : (S.jump_field == 1 ? 12 : 31);
@@ -118,12 +128,9 @@ static void update(App *app, Uint32 dt) {
     (void)dt;
     if (S.jump_mode) { update_jump(app); return; }
 
-    /* L/R are also tab switches in app.c — use Select+L/R for year, and
-       intercept month nav with UP/DOWN on weeks; use Start for month? 
-       Plan said L/R month — conflict with tab. Use Select held? Simpler: use
-       UP/DOWN for week, LEFT/RIGHT for day, Y toggle, X jump, A journal.
-       Month via Start+L/R won't work. Use X jump for month/year and also:
-       PP_KEY_L2 / R2 for month. */
+    /* L/R also switch tabs in app.c, so month uses L2/R2 instead.
+     * D-pad moves the day cursor; wrap past month edges via shift_month.
+     * Y toggles Greg/Hijri view; X opens jump modal; A opens Journal. */
     if (input_pressed(&app->input, PP_KEY_L2)) shift_month(app, -1);
     if (input_pressed(&app->input, PP_KEY_R2)) shift_month(app, 1);
     if (input_pressed(&app->input, PP_KEY_SELECT)) {
@@ -153,6 +160,7 @@ static void update(App *app, Uint32 dt) {
         if (S.sel_d > dim) { int over = S.sel_d - dim; shift_month(app, 1); S.sel_d = over; }
         focus_from_sel(app);
     }
+    /* Toggle calendar "coordinate system"; keep the same civil day focused. */
     if (input_pressed(&app->input, PP_KEY_Y) && app->settings.hijri_enabled) {
         focus_from_sel(app);
         S.hijri_view = !S.hijri_view;
@@ -163,6 +171,7 @@ static void update(App *app, Uint32 dt) {
         S.jump_field = 0;
         S.jy = S.view_y; S.jm = S.view_m; S.jd = S.sel_d;
     }
+    /* Flag for app.c to switch tab — like navigating to /journal?date=... */
     if (input_pressed(&app->input, PP_KEY_A)) {
         focus_from_sel(app);
         app->open_journal_for_focus = true;
@@ -305,6 +314,7 @@ static void draw(App *app) {
         gfx_clip_clear(g);
     }
 
+    /* Jump modal drawn last so it overlays the grid (like a dialog portal). */
     if (S.jump_mode) {
         gfx_fill(g, 120, 160, 400, 120, g->colors.panel);
         gfx_rect(g, 120, 160, 400, 120, g->colors.accent);
@@ -325,4 +335,4 @@ void screen_cal_register(ScreenFns *s) {
     s->leave = leave;
     s->update = update;
     s->draw = draw;
-}
+} /* ScreenFns vtable — one "route" in the tab shell */

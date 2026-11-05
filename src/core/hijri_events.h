@@ -1,6 +1,11 @@
 #ifndef POCKETPIP_HIJRI_EVENTS_H
 #define POCKETPIP_HIJRI_EVENTS_H
 
+/*
+ * Static table of Islamic calendar observances (month+day → labels).
+ * Used by TIME (today's events) and CAL (event dots / day detail).
+ */
+
 #include "common.h"
 
 typedef enum {

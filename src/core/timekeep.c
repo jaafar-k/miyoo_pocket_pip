@@ -1,3 +1,10 @@
+/*
+ * Timer engine for TIME tab (and global START-to-dismiss alerts).
+ *
+ * Stopwatch: accumulate SDL ticks while running.
+ * Countdown: store a deadline tick (+ unix time so relaunch can resume).
+ * Alarms: each frame compare local clock; fire once per calendar day.
+ */
 #include "timekeep.h"
 #include "audio.h"
 

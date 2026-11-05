@@ -1,3 +1,11 @@
+/*
+ * screen_time.c — Clock / stopwatch / countdown / alarms tab.
+ *
+ * Like a React page with sub-routes: enter() resets local UI state,
+ * update() handles input per mode, draw() paints chrome + active panel.
+ * Heavy timer state lives in app->timekeep (shared across tabs); this
+ * file mostly owns mode selection + alarm list cursor.
+ */
 #include "../core/app.h"
 #include "../core/ui.h"
 #include "../core/hijri_events.h"
@@ -6,8 +14,10 @@
 #include "../core/arabic.h"
 #include "../core/utf8.h"
 
+/* Sub-modes — think useState<'clock'|'stopwatch'|...> */
 typedef enum { TM_CLOCK = 0, TM_STOPWATCH, TM_COUNTDOWN, TM_ALARM } TimeMode;
 
+/* File-local UI state (not persisted — timers themselves are in Timekeep). */
 static struct {
     TimeMode mode;
     int al_sel;   /* selected alarm row */
@@ -21,6 +31,7 @@ static const struct { int h, m, s; const char *label; } CD_PRESETS[] = {
 };
 static const int CD_PRESET_COUNT = 3;
 
+/* Persist stopwatch/countdown/alarms to disk (like writing localStorage). */
 static void tk_save(App *app) {
     timekeep_save(&app->timekeep, &app->storage);
 }
@@ -210,16 +221,18 @@ static void format_alarm_time(int hour, int min, char *buf, size_t n) {
     snprintf(buf, n, "%02d:%02d %s", h12, min, hour < 12 ? "AM" : "PM");
 }
 
+/* Called when user switches TO this tab — reset cursors, keep Timekeep. */
 static void enter(App *app) {
     (void)app;
     memset(&S, 0, sizeof(S));
 }
 
+/* Leaving the tab — flush any pending timekeep changes. */
 static void leave(App *app) {
     tk_save(app);
 }
 
-static void update_clock(App *app) { (void)app; }
+static void update_clock(App *app) { (void)app; } /* clock is read-only display */
 
 static void update_stopwatch(App *app) {
     Timekeep *tk = &app->timekeep;
@@ -237,6 +250,7 @@ static void update_stopwatch(App *app) {
     }
 }
 
+/* Two phases: idle (edit H:M:S / presets) vs running (pause/reset). */
 static void update_countdown(App *app) {
     Timekeep *tk = &app->timekeep;
     if (!tk->cd_running) {
@@ -330,6 +344,7 @@ static void update_alarm(App *app) {
     }
 }
 
+/* Frame tick: Y cycles sub-mode, then dispatch like a switch on route. */
 static void update(App *app, Uint32 dt) {
     (void)dt;
     if (input_pressed(&app->input, PP_KEY_Y)) {
@@ -564,6 +579,7 @@ static void draw_alarm(App *app) {
                       "A:ON/OFF  X:ADD  B/SELECT:DEL  START:DISMISS", g->colors.dim, 1);
 }
 
+/* Pure render from S + app->timekeep — no side effects (like React render). */
 static void draw(App *app) {
     const char *mode =
         S.mode == TM_CLOCK ? "CLOCK" :
@@ -578,6 +594,7 @@ static void draw(App *app) {
     else draw_alarm(app);
 }
 
+/* Wire this screen into the app's ScreenFns vtable (like registering a route). */
 void screen_time_register(ScreenFns *s) {
     s->enter = enter;
     s->leave = leave;

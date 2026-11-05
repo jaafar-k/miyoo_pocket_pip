@@ -1,3 +1,8 @@
+/*
+ * Embedded quote pools + hadith_quote_for_day() selection.
+ * Prefer editing via tools/gen_hadith_quotes.py when regenerating bulk text;
+ * the selection rules at the bottom of this file are hand-maintained.
+ */
 #include "hadith_quotes.h"
 #include "date_hijri.h"
 
@@ -181,7 +186,8 @@ static const HadithQuote FRIDAY_QUOTES[] = {
 };
 static const int FRIDAY_COUNT = 25;
 
-/* Count non-Friday days in [0, jdn] inclusive (wd: Fri=5) */
+/* How many non-Friday days exist from JDN 0 through `jdn` (inclusive).
+ * Weekday pool index advances only on those days so Fridays don't "consume" a quote. */
 static long non_friday_count_through(long jdn) {
     if (jdn < 0) return 0;
     long weeks = jdn / 7;

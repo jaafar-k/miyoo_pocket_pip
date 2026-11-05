@@ -1,3 +1,11 @@
+/*
+ * screen_notes.c — Named notes with pins, groups, search, VKB edit.
+ *
+ * enter/update/draw page. Mode enum is a tiny state machine
+ * (list → edit/rename/delete/…). `view[]` is a filtered index into
+ * `notes[]` (like a derived selector); filter_idx walks ALL / PINNED /
+ * each group / UNGROUPED. finish_vkb() commits by current mode.
+ */
 #include "../core/app.h"
 #include "../core/ui.h"
 
@@ -16,7 +24,7 @@ static struct {
     NotesMode mode;
     NoteInfo notes[PP_MAX_NOTES];
     int count;
-    int view[PP_MAX_NOTES];
+    int view[PP_MAX_NOTES]; /* indices into notes[] after filter */
     int vcount;
     int sel;
     char body[PP_MAX_TEXT];
@@ -31,8 +39,8 @@ static struct {
     int group_sel;
     int edit_scroll;
     bool dirty;
-    bool awaiting_vkb;
-    bool creating; /* rename mode used for new note */
+    bool awaiting_vkb; /* set while VKB open; finish_vkb clears + acts */
+    bool creating;     /* NM_RENAME creates a new file vs renames existing */
 } S;
 
 static NoteInfo *sel_note(void) {
@@ -42,6 +50,7 @@ static NoteInfo *sel_note(void) {
     return &S.notes[i];
 }
 
+/* Collect unique group names from notes[] → drives filter tab labels. */
 static void rebuild_groups(void) {
     S.gcount = 0;
     for (int i = 0; i < S.count; i++) {
@@ -146,6 +155,7 @@ static int draw_filter_tabs(Gfx *g, int x, int y, int w) {
     return lh + 4;
 }
 
+/* Rebuild filtered index list (filter tab + optional name query). */
 static void rebuild_view(void) {
     S.vcount = 0;
     for (int i = 0; i < S.count; i++) {
@@ -163,6 +173,7 @@ static void select_by_name(const char *name) {
     }
 }
 
+/* Re-read disk metadata; try to keep selection on the same note name. */
 static void refresh_list(App *app) {
     char keep[PP_MAX_NAME] = {0};
     NoteInfo *cur = sel_note();
@@ -206,6 +217,7 @@ static void leave(App *app) {
     }
 }
 
+/* VKB closed — apply rename/search/new-group/body based on current mode. */
 static void finish_vkb(App *app) {
     if (!S.awaiting_vkb) return;
     S.awaiting_vkb = false;
@@ -292,6 +304,7 @@ static void update_set_group(App *app) {
 
 static void update(App *app, Uint32 dt) {
     (void)dt;
+    /* Yield to VKB while open; then process done/cancel by current mode. */
     if (app->vkb.active) {
         S.awaiting_vkb = true;
         return;
@@ -342,7 +355,7 @@ static void update(App *app, Uint32 dt) {
         return;
     }
 
-    /* LIST */
+    /* LIST mode: browse, filter tabs, pin/group, create/rename/delete/search. */
     if (input_repeat(&app->input, PP_KEY_UP) && S.vcount > 0)
         S.sel = ui_clamp(S.sel - 1, 0, S.vcount - 1);
     if (input_repeat(&app->input, PP_KEY_DOWN) && S.vcount > 0)
@@ -508,4 +521,4 @@ void screen_notes_register(ScreenFns *s) {
     s->leave = leave;
     s->update = update;
     s->draw = draw;
-}
+} /* ScreenFns vtable entry */

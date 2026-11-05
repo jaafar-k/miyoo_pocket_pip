@@ -1,3 +1,7 @@
+/*
+ * Arabic join + RTL prep used by gfx_text*. See arabic.h.
+ * Digits stay LTR inside numbers so ١٤٤٨ doesn't become ٨٤٤١ when a run reverses.
+ */
 #include "arabic.h"
 #include "utf8.h"
 

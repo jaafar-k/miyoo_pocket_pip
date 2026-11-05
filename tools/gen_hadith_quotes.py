@@ -1,8 +1,14 @@
 # -*- coding: utf-8 -*-
-"""One-shot generator for src/core/hadith_quotes.c"""
+"""Generate `src/core/hadith_quotes.c` from the embedded Arabic quote tables.
+
+Produces a C file with shuffled weekday quotes, a fixed Friday pool, and
+date→quote lookup via Julian Day Number (JDN). Run when you edit RAW or
+FRIDAY below — then rebuild the firmware so the device picks up the new .c.
+"""
 import random
 from pathlib import Path
 
+# Pipe-delimited: id|speaker|text. Gaps in ids are fine — we key by id, not line order.
 RAW = r"""
 1|النبي محمد （ص）|خياركم أحسنكم أخلاقا
 2|النبي محمد （ص）|الدال على الخير كفاعله
@@ -41,7 +47,7 @@ RAW = r"""
 36|الإمام الحسن المجتبى （ع）|القريب من قربته المودة وإن بعد نسبه
 37|الإمام الحسن المجتبى （ع）|هلاك الناس في ثلاث： الكبر، والحرص، والحسد
 38|الإمام الحسن المجتبى （ع）|حسن السؤال نصف العلم
-39|الإمام الحسن المجتبى （ع）|صاحب الناس بمثل ما تحب أن يصاحبوك به
+39|الإمام الحسن المجتبى （ع）|صاحب الناس بمثل ما تحب أن تصاحبوك به
 40|الإمام الحسن المجتبى （ع）|المسؤول حر حتى يعد، ومسترق بالوعد حتى ينجز
 41|الإمام الحسن المجتبى （ع）|لا تعجل بالعقوبة ذنبا واجعل بينهما للاعتذار طريقا
 42|الإمام الحسن المجتبى （ع）|الخير الذي لا شر فيه： الشكر مع النعمة، والصبر على النازلة
@@ -146,6 +152,7 @@ RAW = r"""
 150|الإمام الهادي （ع）|العجب صارف عن طلب العلم
 """
 
+# Friday-only pool — stays in this order (not shuffled). Device picks by Friday ordinal.
 FRIDAY = [
     ("الإمام المهدي （عج）", "أنا بقية الله في أرضه، والخليفة عليكم"),
     ("الإمام المهدي （عج）", "وأما الحوادث الواقعة فارجعوا فيها إلى رواة حديثنا"),
@@ -174,6 +181,7 @@ FRIDAY = [
     ("الإمام العسكري （ع）", "ابني هو القائم من بعدي، وهو الذي يجري فيه سنن الأنبياء"),
 ]
 # ASCII punct → Adir-safe Unicode (mirrors screen_time hq_adir_cp; not digits — RAW ids).
+# The baked Arabic font has Arabic/fullwidth punct glyphs, not Latin CRT ones.
 _ADIR_PUNCT = str.maketrans({
     "(": "\uFF08",
     ")": "\uFF09",
@@ -193,7 +201,11 @@ _ADIR_PUNCT = str.maketrans({
 
 
 def strip_arabic(s: str) -> str:
-    """Drop harakat/shadda/guillemets/ASCII '.'; map punct to Adir-safe Unicode."""
+    """Drop harakat/shadda/guillemets/ASCII '.'; map punct to Adir-safe Unicode.
+
+    Diacritics aren't baked into the font book, so we strip them at authoring
+    time rather than failing to draw them on device.
+    """
     out = []
     for ch in s:
         o = ord(ch)
@@ -212,10 +224,12 @@ def strip_arabic(s: str) -> str:
 
 
 def c_escape(s: str) -> str:
+    """Wrap as a C string literal (escape backslash and double-quote)."""
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 def main() -> None:
+    # Parse RAW into id → (speaker, text); ids need not be contiguous.
     by_id = {}
     for line in RAW.strip().splitlines():
         line = line.strip()
@@ -224,10 +238,14 @@ def main() -> None:
         i, sp, tx = line.split("|", 2)
         by_id[int(i)] = (strip_arabic(sp), strip_arabic(tx))
 
+    # Deterministic shuffle: same seed → same order every regenerate (reproducible builds).
+    # 0x504950 is ASCII "PIP" — a fixed authoring seed, not a secret.
     ids = sorted(by_id.keys())
     random.seed(0x504950)
     random.shuffle(ids)
 
+    # Emit C: two static arrays + date lookup. Shuffle is baked once; the device
+    # never reshuffles — it just indexes by day ordinal.
     lines = [
         '#include "hadith_quotes.h"',
         '#include "date_hijri.h"',
@@ -256,6 +274,7 @@ def main() -> None:
         "};",
         f"static const int FRIDAY_COUNT = {len(FRIDAY)};",
         "",
+        # Full weeks contribute 6 non-Fridays; then walk the partial week and skip Fri (wd==5).
         "/* Count non-Friday days in [0, jdn] inclusive (wd: Fri=5). */",
         "static long non_friday_count_through(long jdn) {",
         "    if (jdn < 0) return 0;",
@@ -269,6 +288,7 @@ def main() -> None:
         "    return n;",
         "}",
         "",
+        # Friday uses its own ordinal so weekday quotes don't "waste" slots on Fridays.
         "void hadith_quote_for_day(int y, int m, int d,",
         "                          const char **speaker, const char **text) {",
         "    long jdn = date_to_jdn(y, m, d);",

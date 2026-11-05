@@ -1,3 +1,7 @@
+/*
+ * Palette tables for each ThemeId. Values are authoring-time RGB; brightness
+ * scales them at apply time so SYS "BRIGHTNESS" doesn't need separate palettes.
+ */
 #include "theme.h"
 
 static Uint8 scale8(Uint8 v, int brightness) {

@@ -1,3 +1,10 @@
+/*
+ * screen_calc.c — Simple 5×4 keypad calculator + persistent history.
+ *
+ * enter/update/draw page. Two-register model: acc + op + display (like a
+ * tiny Redux store). `fresh` means the next digit replaces display (after
+ * an operator). X toggles a history overlay; leave() writes history file.
+ */
 #include "../core/app.h"
 #include "../core/ui.h"
 
@@ -5,12 +12,12 @@ static struct {
     char display[64];
     double acc;
     char op; /* 0, + - * / */
-    bool fresh;
+    bool fresh; /* next digit replaces display instead of appending */
     bool show_history;
     char history[PP_MAX_HISTORY][64];
     int hist_count;
     int hist_sel;
-    int pad_r, pad_c; /* 5x4 pad */
+    int pad_r, pad_c; /* cursor on the 5x4 pad */
 } S;
 
 static const char *PAD[5][4] = {
@@ -21,6 +28,7 @@ static const char *PAD[5][4] = {
     { "0",  ".",  "=",  "BK" }
 };
 
+/* Ring-buffer append (drop oldest when full). */
 static void push_history(const char *line) {
     if (S.hist_count < PP_MAX_HISTORY) {
         snprintf(S.history[S.hist_count++], 64, "%s", line);
@@ -60,6 +68,7 @@ static double current_value(void) {
     return atof(S.display);
 }
 
+/* Evaluate pending op: acc <op> display → display; clears op. */
 static void apply_op(void) {
     double cur = current_value();
     double res = cur;
@@ -77,6 +86,7 @@ static void apply_op(void) {
     S.fresh = true;
 }
 
+/* Map one pad label onto calculator state (digits append unless `fresh`). */
 static void press_key(const char *k) {
     if (strcmp(k, "C") == 0) {
         S.display[0] = '0'; S.display[1] = 0;
@@ -130,11 +140,12 @@ static void enter(App *app) {
 }
 
 static void leave(App *app) {
-    save_history(app);
+    save_history(app); /* persist expression log on tab leave */
 }
 
 static void update(App *app, Uint32 dt) {
     (void)dt;
+    /* History overlay is a modal sub-mode — early return until dismissed. */
     if (S.show_history) {
         if (input_pressed(&app->input, PP_KEY_B) || input_pressed(&app->input, PP_KEY_X))
             S.show_history = false;
@@ -160,6 +171,7 @@ static void update(App *app, Uint32 dt) {
         S.hist_sel = S.hist_count > 0 ? S.hist_count - 1 : 0;
         return;
     }
+    /* D-pad moves pad cursor; A presses the highlighted key (Y = Clear). */
     if (input_pressed(&app->input, PP_KEY_Y)) press_key("C");
     if (input_repeat(&app->input, PP_KEY_UP)) S.pad_r = (S.pad_r + 4) % 5;
     if (input_repeat(&app->input, PP_KEY_DOWN)) S.pad_r = (S.pad_r + 1) % 5;
@@ -215,4 +227,4 @@ void screen_calc_register(ScreenFns *s) {
     s->leave = leave;
     s->update = update;
     s->draw = draw;
-}
+} /* ScreenFns vtable */

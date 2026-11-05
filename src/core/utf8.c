@@ -1,3 +1,4 @@
+/* UTF-8 encode/decode — see utf8.h. No ICU; just the RFC patterns. */
 #include "utf8.h"
 #include <string.h>
 

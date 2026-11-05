@@ -1,3 +1,15 @@
+/*
+ * Graphics backend — see gfx.h for the big picture.
+ *
+ * Sections below:
+ *   FONT8          — tiny CRT bitmap for ASCII
+ *   init / theme   — SDL surface setup
+ *   primitives     — pixel/line/rect/fill/panel/clip
+ *   post-process   — vignette + scanlines + Miyoo 180° rotate in gfx_end
+ *   text           — Latin blit + Adir glyphs + UTF-8 / RTL helpers
+ *
+ * font_book.h is generated (tools/gen_font_book.py); don't hand-edit it.
+ */
 #include "gfx.h"
 #include "utf8.h"
 #include "arabic.h"
@@ -103,6 +115,7 @@ static const unsigned char FONT8[96][8] = {
     {0x00,0x08,0x1C,0x36,0x63,0x63,0x7F,0x00},
 };
 
+/* Pack authoring RGB24 into the surface's native pixel format. */
 static Uint32 map_color(SDL_Surface *s, Uint32 rgb24) {
     Uint8 r = (Uint8)((rgb24 >> 16) & 0xFF);
     Uint8 g = (Uint8)((rgb24 >> 8) & 0xFF);
@@ -117,8 +130,9 @@ bool gfx_init(Gfx *g, const char *title) {
         return false;
     }
     SDL_WM_SetCaption(title, title);
-    /* Never SDL_LockSurface across FillRect — that was the green-corruption bug.
-     * Onion Flip does not correct panel mount for us; we rotate once at present. */
+    /* Software surface (SWSURFACE): we poke pixels ourselves.
+     * Never SDL_LockSurface across FillRect — that was the green-corruption bug.
+     * Onion Flip does not correct panel mount for us; we rotate 180° in gfx_end. */
 #ifdef MIYOO
     g->screen = SDL_SetVideoMode(PP_W, PP_H, 32, SDL_SWSURFACE);
 #else
@@ -349,6 +363,7 @@ static void apply_vignette(Gfx *g) {
     }
 }
 
+/* Present frame: optional CRT effects, then Flip (Miyoo also rotates 180°). */
 void gfx_end(Gfx *g) {
     gfx_clip_clear(g);
     if (g->vignette) apply_vignette(g);
@@ -605,7 +620,8 @@ int gfx_codepoint(Gfx *g, int x, int y, unsigned cp, Uint32 color, int scale) {
     int dst_w, dst_h;
     gfx_glyph_px(g, scale, &dst_w, &dst_h);
 
-    /* Arabic from 29LT Adir (scaled to ar_px); Latin from CRT (en_px). */
+    /* Route by script: Adir for Arabic (and Arabic-Indic digits / punct we remapped);
+     * FONT8 CRT for ASCII. Unknown non-ASCII falls back to '?'. */
     if (is_arabic_cp(cp))
         return adir_draw(g, x, y, cp, color, effective_ar_px(g, scale));
 

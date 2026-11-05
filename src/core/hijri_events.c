@@ -1,3 +1,7 @@
+/*
+ * Lookup table of Hijri month/day observances + EN/AR format helpers.
+ * Linear scan is fine — the table is small and queried a few times per frame.
+ */
 #include "hijri_events.h"
 #include "utf8.h"
 

@@ -1,6 +1,11 @@
 #ifndef POCKETPIP_THEME_H
 #define POCKETPIP_THEME_H
 
+/*
+ * Theme = a named palette of 24-bit RGB colors (0xRRGGBB packed in Uint32).
+ * brightness (50–100) scales channels before packing — like a CSS filter.
+ */
+
 #include "common.h"
 
 typedef struct {

@@ -1,6 +1,17 @@
 #ifndef POCKETPIP_STORAGE_H
 #define POCKETPIP_STORAGE_H
 
+/*
+ * Filesystem layer — all durable state lives under data/ next to the binary.
+ *
+ * Web analogy: a tiny localStorage / filesystem API. Screens call these helpers
+ * instead of fopen() so paths stay consistent on Windows, Linux, and Miyoo.
+ *
+ * Layout (see README):
+ *   data/settings.cfg, journal/YYYY-MM-DD.txt, notes/\*.txt, notes_meta.cfg,
+ *   quests.txt, calc_history.txt, timekeep.cfg
+ */
+
 #include "common.h"
 
 typedef struct {
@@ -17,6 +28,7 @@ typedef struct {
     char title[PP_MAX_QUEST_TITLE];
 } Quest;
 
+/* Resolved absolute-ish paths computed once in storage_init from argv0. */
 typedef struct {
     char root[PP_MAX_PATH];
     char data[PP_MAX_PATH];

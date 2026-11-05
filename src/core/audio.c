@@ -1,3 +1,10 @@
+/*
+ * Procedural beeps via SDL's audio callback.
+ *
+ * Web analogy: AudioContext oscillator, but we fill PCM buffers ourselves.
+ * The callback runs on a separate audio thread — that's why audio_beep_done
+ * locks with SDL_LockAudio before mutating shared state A.
+ */
 #include "audio.h"
 
 #define AUDIO_RATE 22050
@@ -15,6 +22,7 @@ static struct {
     int amp;
 } A;
 
+/* SDL calls this when it needs more samples. Keep it allocation-free / fast. */
 static void audio_callback(void *userdata, Uint8 *stream, int len) {
     (void)userdata;
     Sint16 *out = (Sint16 *)stream;
@@ -52,6 +60,7 @@ static void audio_callback(void *userdata, Uint8 *stream, int len) {
         if (A.in_gap) {
             out[i] = 0;
         } else {
+            /* Classic square wave: +amp for half period, −amp for the other half. */
             out[i] = (A.phase < period / 2) ? (Sint16)A.amp : (Sint16)(-A.amp);
             A.phase = (A.phase + 1) % period;
         }
@@ -78,7 +87,7 @@ bool audio_init(void) {
         return false;
     }
     A.ok = true;
-    SDL_PauseAudio(0);
+    SDL_PauseAudio(0); /* start the stream (paused by default after Open) */
     return true;
 }
 
@@ -91,7 +100,7 @@ void audio_shutdown(void) {
 
 void audio_beep_done(void) {
     if (!A.ok) return;
-    SDL_LockAudio();
+    SDL_LockAudio(); /* sync with callback thread */
     A.beeps_left = BEEP_COUNT;
     A.in_gap = 0;
     A.samples_left = AUDIO_RATE * BEEP_MS / 1000;

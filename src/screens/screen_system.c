@@ -1,3 +1,10 @@
+/*
+ * screen_system.c — Settings form (theme, fonts, Hijri, location, backup…).
+ *
+ * enter/update/draw page. SysItem rows are like controlled form fields:
+ * L/R (or A) mutates app->settings, then app_apply_theme / app_save_settings.
+ * Flags edit_hijri / confirm_backup / show_controls open modal overlays.
+ */
 #include "../core/app.h"
 #include "../core/ui.h"
 
@@ -39,13 +46,14 @@ static void nudge_coord(double *v, double dir, double step, double lo, double hi
     if (*v > hi) *v = hi;
 }
 
+/* UI-only state; the real settings live in app->settings (persisted). */
 static struct {
     int sel;
     int scroll;
     int ctrl_scroll;
-    bool show_controls;
-    bool edit_hijri;
-    bool confirm_backup;
+    bool show_controls;   /* controls help overlay */
+    bool edit_hijri;      /* manual Hijri date modal */
+    bool confirm_backup;  /* backup confirm dialog */
     int edit_field; /* 0=y 1=m 2=d */
     int ey, em, ed;
     char last_backup[48]; /* stamp shown after success, or empty */
@@ -59,9 +67,10 @@ static void enter(App *app) {
 }
 
 static void leave(App *app) {
-    app_save_settings(app);
+    app_save_settings(app); /* ensure disk matches in-memory settings */
 }
 
+/* Seed modal fields from today's converted Hijri date. */
 static void open_hijri_editor(App *app) {
     DateYMD today = date_today();
     settings_gregorian_to_hijri(&app->settings, today.y, today.m, today.d, &S.ey, &S.em, &S.ed);
@@ -116,6 +125,7 @@ static void run_backup(App *app) {
 
 static void update(App *app, Uint32 dt) {
     (void)dt;
+    /* Modal overlays first — same idea as a dialog trapping focus. */
     if (S.edit_hijri) { update_hijri_editor(app); return; }
     if (S.confirm_backup) {
         if (input_pressed(&app->input, PP_KEY_A) || input_pressed(&app->input, PP_KEY_START))
@@ -135,6 +145,7 @@ static void update(App *app, Uint32 dt) {
     if (input_repeat(&app->input, PP_KEY_UP)) S.sel = (S.sel + SYS_COUNT - 1) % SYS_COUNT;
     if (input_repeat(&app->input, PP_KEY_DOWN)) S.sel = (S.sel + 1) % SYS_COUNT;
 
+    /* L/R adjusts the focused field; switch maps row → setter. */
     if (input_repeat(&app->input, PP_KEY_LEFT) || input_repeat(&app->input, PP_KEY_RIGHT)) {
         int dir = input_repeat(&app->input, PP_KEY_RIGHT) ? 1 : -1;
         switch (S.sel) {
@@ -457,4 +468,4 @@ void screen_system_register(ScreenFns *s) {
     s->leave = leave;
     s->update = update;
     s->draw = draw;
-}
+} /* ScreenFns vtable */

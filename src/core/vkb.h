@@ -1,6 +1,14 @@
 #ifndef POCKETPIP_VKB_H
 #define POCKETPIP_VKB_H
 
+/*
+ * Virtual keyboard overlay (EN QWERTY + AR 101 layouts).
+ *
+ * When `active`, app_run routes input here instead of the current screen.
+ * `target` points at the caller's char buffer (journal body, note title, …);
+ * we mutate it in place and set done/cancelled when the user finishes.
+ */
+
 #include "gfx.h"
 #include "input.h"
 
@@ -8,10 +16,10 @@ typedef enum { VKB_LANG_EN = 0, VKB_LANG_AR = 1 } VkbLang;
 
 typedef struct {
     bool active;
-    char *target;
+    char *target;      /* caller-owned buffer we edit */
     size_t capacity;
-    size_t cursor;
-    int row, col;
+    size_t cursor;     /* byte offset into target */
+    int row, col;      /* highlighted key */
     bool shift;
     bool done;
     bool cancelled;

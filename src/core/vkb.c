@@ -1,3 +1,8 @@
+/*
+ * On-screen keyboard — D-pad moves the highlight; A inserts; B backspaces;
+ * Select toggles EN↔AR; Start confirms; L2 = shift layer.
+ * Cursor math uses utf8_* so Arabic multi-byte chars delete cleanly.
+ */
 #include "vkb.h"
 #include "utf8.h"
 

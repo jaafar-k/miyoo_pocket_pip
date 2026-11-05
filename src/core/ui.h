@@ -1,6 +1,16 @@
 #ifndef POCKETPIP_UI_H
 #define POCKETPIP_UI_H
 
+/*
+ * Shared chrome + list widgets used by every screen.
+ *
+ * Layout (fixed):
+ *   [ header: POCKETPIP + optional subtitle + clock ]
+ *   [ tab strip ]
+ *   [ content — screens draw into UI_CONTENT_Y .. ]
+ *   [ footer: control hints ]
+ */
+
 #include "gfx.h"
 #include "input.h"
 

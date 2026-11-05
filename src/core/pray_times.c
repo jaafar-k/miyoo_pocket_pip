@@ -1,3 +1,8 @@
+/*
+ * Solar prayer times (Tehran method) + UI helpers.
+ * Port of the classic PrayTimes.org JS algorithm: julian day → sun position →
+ * hour angle for each twilight angle → minutes from local midnight.
+ */
 #include "pray_times.h"
 #include "date_hijri.h"
 #include "utf8.h"
