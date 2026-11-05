@@ -148,7 +148,7 @@ bool gfx_init(Gfx *g, const char *title) {
     g->ar_px = 23;
     g->latin_bump = 0;
     g->scanlines = 1;
-    g->vignette = 1;
+    g->vignette = 0;
     return true;
 }
 

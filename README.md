@@ -36,7 +36,7 @@ Also: [Stopwatch](screenshots/09_stopwatch.png).
 | **NOTE** | Plain-text notes with groups, pins, EN/AR keyboard, create/rename/delete/search |
 | **QUEST** | Tasks with optional due dates; ACTIVE / COMPLETE tabs; A toggles done; edit / delete |
 | **CALC** | Arithmetic, percent, persistent history |
-| **SYS** | Themes (green/amber/blue), scanlines, brightness, font size, Hijri enable / language (EN\|AR) / AUTO\|MANUAL / offset, battery & storage, data backup |
+| **SYS** | Themes (green/amber/blue), scanlines, vignette, font size, Hijri enable / language (EN\|AR) / AUTO\|MANUAL / offset, location + UTC offset, battery & storage, data backup |
 
 ## Controls
 
@@ -59,7 +59,7 @@ Desktop aliases: arrows, Z=A, X=B, A=Y, S=X, Q=L, W=R, C=Select, V=Start, Esc=Me
 
 Stored next to the binary under `data/`:
 
-- `settings.cfg` — theme, Hijri options, scanlines, brightness, font size
+- `settings.cfg` — theme, Hijri options, scanlines, vignette, font size, location, UTC offset
 - `journal/YYYY-MM-DD.txt` — daily journal
 - `notes/*.txt` — notes
 - `notes_meta.cfg` — note pin + group metadata

@@ -22,6 +22,9 @@ typedef struct {
 /* Device local UTC offset in hours for y-m-d (handles DST when OS knows it). */
 double pray_tz_offset_hours(int y, int m, int d);
 
+/* Settings tz_auto → OS offset; else fixed tz_hours. */
+double pray_effective_tz(const Settings *s, int y, int m, int d);
+
 /* Compute times for Gregorian y-m-d at lat/lon (degrees) with tz hours from UTC. */
 bool pray_times_compute(PrayTimes *out, int y, int m, int d,
                         double lat, double lon, double tz_hours);

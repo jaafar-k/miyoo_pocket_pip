@@ -66,14 +66,14 @@ static void draw_wird_line(Gfx *g, App *app, int x, int y, int w, const char *s,
         for (int i = 0; i < n; i++)
             dx += gfx_codepoint(g, dx, y, cps[i], color, 1);
     } else {
-        int gap = w / 3;
-        if (gap < 48) gap = 48;
+        /* Continuous loop: copies sit side-by-side; scroll right, next enters from left. */
+        int gap = 56;
         int cycle = tw + gap;
         int scroll = (int)((app->ticks / 35) % (Uint32)cycle); /* ~28 px/s */
-        /* scroll=0: start of Arabic on the right; then text drifts left→right through view */
+        /* scroll=0: line right-aligned; drifts right; prior copy is at dx - cycle */
         dx = x + w - tw + scroll;
         for (int pass = 0; pass < 2; pass++) {
-            int px = dx + pass * cycle;
+            int px = dx - pass * cycle;
             for (int i = 0; i < n; i++)
                 px += gfx_codepoint(g, px, y, cps[i], color, 1);
         }
@@ -127,7 +127,7 @@ static size_t hq_cat_adir(char *buf, size_t n, size_t pos, const char *s) {
     return pos;
 }
 
-/* Speaker (dim) + quote (accent). 1 row when it fits / marquees; 2 only if wrap needs it. */
+/* Speaker (dim) + quote (accent) — always one line; marquee if too wide. */
 static int draw_hadith_quote(Gfx *g, App *app, int x, int y, int w,
                              const char *speaker, const char *text) {
     int ar_h = 0;
@@ -156,10 +156,8 @@ static int draw_hadith_quote(Gfx *g, App *app, int x, int y, int w,
     int tw = cps_width(g, cps, n);
     Uint32 col_sp = g->colors.dim;
     Uint32 col_tx = g->colors.accent;
-    int rows = (tw > w && tw <= w * 2) ? 2 : 1;
-    int band_h = row_h * rows;
 
-    gfx_clip_set(g, x, y - 2, w, band_h + 4);
+    gfx_clip_set(g, x, y - 2, w, row_h + 4);
 
     /* Color: after RTL prepare, speaker+sep sits at the end of cps[]. */
     #define HQ_COL(i) (((i) >= (n - n_sp)) ? col_sp : col_tx)
@@ -168,39 +166,21 @@ static int draw_hadith_quote(Gfx *g, App *app, int x, int y, int w,
         int dx = x + (w - tw) / 2;
         for (int i = 0; i < n; i++)
             dx += gfx_codepoint(g, dx, y, cps[i], HQ_COL(i), 1);
-    } else if (rows == 2) {
-        /* Wrap into two rows at a glyph boundary */
-        int split = 0, acc = 0;
-        while (split < n) {
-            int adv = gfx_codepoint(g, -10000, -10000, cps[split], 0, 1);
-            if (acc + adv > w && split > 0) break;
-            acc += adv;
-            split++;
-        }
-        int w1 = cps_width(g, cps, split);
-        int w2 = cps_width(g, cps + split, n - split);
-        int dx = x + (w - w1) / 2;
-        for (int i = 0; i < split; i++)
-            dx += gfx_codepoint(g, dx, y, cps[i], HQ_COL(i), 1);
-        dx = x + (w - w2) / 2;
-        for (int i = split; i < n; i++)
-            dx += gfx_codepoint(g, dx, y + row_h, cps[i], HQ_COL(i), 1);
     } else {
-        /* Too wide for 2 static rows — single-line marquee */
-        int gap = w / 3;
-        if (gap < 48) gap = 48;
+        /* Continuous loop: next copy trails on the left (scroll moves right). */
+        int gap = 56;
         int cycle = tw + gap;
         int scroll = (int)((app->ticks / 35) % (Uint32)cycle);
         int dx0 = x + w - tw + scroll;
         for (int pass = 0; pass < 2; pass++) {
-            int px = dx0 + pass * cycle;
+            int px = dx0 - pass * cycle;
             for (int i = 0; i < n; i++)
                 px += gfx_codepoint(g, px, y, cps[i], HQ_COL(i), 1);
         }
     }
     #undef HQ_COL
     gfx_clip_clear(g);
-    return band_h;
+    return row_h;
 }
 
 static void format_ms(Uint32 ms, char *buf, size_t n) {
@@ -361,7 +341,8 @@ static void draw_clock(App *app) {
     time_t t = time(NULL);
     struct tm *tm = localtime(&t);
     char big[32], gline[64], hline[128];
-    date_format_time12(tm->tm_hour, tm->tm_min, tm->tm_sec, big, sizeof(big));
+    date_format_time12(tm->tm_hour, tm->tm_min, tm->tm_sec,
+                       app->settings.show_seconds, big, sizeof(big));
     DateYMD d = { tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday };
     int wd = date_weekday(d.y, d.m, d.d);
     snprintf(gline, sizeof(gline), "%s  %s %02d %04d",
@@ -392,8 +373,15 @@ static void draw_clock(App *app) {
     // gfx_text_centered(g, PP_W / 2, panel_y + 24, "ROBCO TIMEKEEPING", g->colors.dim, 1);
     gfx_text_centered(g, PP_W / 2, panel_y + 24, big, g->colors.accent, 3);
     gfx_text_centered(g, PP_W / 2, panel_y + 84, gline, g->colors.text, 1);
-    if (hline[0]) gfx_text_centered(g, PP_W / 2, panel_y + 106, hline, g->colors.text, 1);
-
+    if (hline[0])
+    {
+        int saved = g->font_scale, sen = g->en_px, sar = g->ar_px; /* save font size */
+        int ar_hijri_sm = (sar * 9) / 10;
+        if (ar_hijri_sm < 12) ar_hijri_sm = 12;
+        gfx_set_fonts(g, 4, sen, ar_hijri_sm); /* set smaller font size for hijri date */
+        gfx_text_centered(g, PP_W / 2, panel_y + 106, hline, g->colors.text, 1);
+        gfx_set_fonts(g, saved, sen, sar); /* restore font size */
+    }
     /* Weekday wird inside the box, just under Hijri (or Gregorian) */
     if (wd >= 0 && wd < 7) {
         int saved = g->font_scale, sen = g->en_px, sar = g->ar_px;
@@ -411,11 +399,11 @@ static void draw_clock(App *app) {
         gfx_set_fonts(g, 4, sen, ar_sm);
         int qh = draw_hadith_quote(g, app, 48, y, PP_W - 96, spk, qtx);
         gfx_set_fonts(g, saved, sen, sar);
-        y += qh + 10;
+        y += qh + 4;
     }
     /* Prayer times below the quote (or clock box) */
     PrayTimes pt;
-    double tz = pray_tz_offset_hours(d.y, d.m, d.d);
+    double tz = pray_effective_tz(&app->settings, d.y, d.m, d.d);
     if (pray_times_compute(&pt, d.y, d.m, d.d,
                            app->settings.latitude, app->settings.longitude, tz)) {
         int ph = pray_draw_block(g, 48, y, PP_W - 96, &pt, ar);
@@ -454,8 +442,8 @@ static void draw_stopwatch(App *app) {
         gfx_text(g, 80, y, line, g->colors.text, 1);
         y += 14;
     }
-    gfx_text_centered(g, PP_W / 2, panel_y + 290,
-                      "RUNS ON ANY TAB  A:START/STOP  X:LAP  B:RESET", g->colors.dim, 1);
+    // gfx_text_centered(g, PP_W / 2, panel_y + 290,
+                    //   "RUNS ON ANY TAB  A:START/STOP  X:LAP  B:RESET", g->colors.dim, 1);
 }
 
 static void draw_countdown(App *app) {
@@ -508,7 +496,7 @@ static void draw_countdown(App *app) {
             ? "L2/R2:PRESET  UP/DN ADJUST  A:START  X:RELOAD"
             : "CUSTOM  L2/R2:PRESET  A:START  X:10 MIN";
         gfx_text_centered(g, cx, panel_y + 190, hint, g->colors.dim, 1);
-        gfx_text_centered(g, cx, panel_y + 210, "CONTINUES ON ANY TAB + RELAUNCH", g->colors.dim, 1);
+        // gfx_text_centered(g, cx, panel_y + 210, "CONTINUES ON ANY TAB + RELAUNCH", g->colors.dim, 1);
     } else {
         char buf[32];
         format_ms(tk->cd_left_ms, buf, sizeof(buf));

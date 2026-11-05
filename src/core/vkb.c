@@ -300,38 +300,50 @@ static int vkb_ar_label_px(const Gfx *g) {
 }
 
 static void vkb_geom(const Gfx *g, const Vkb *v, VkbGeom *o) {
-    /* Leave clear air under the shortcut strip (was flush to the screen edge). */
-    {
-        int hw = 8, hh = 8;
-        gfx_glyph_px(g, 1, &hw, &hh);
-        o->hint_y = PP_H - hh - 8;
-    }
+    /* Fixed panel height — same for EN/AR (glyphs shrink to fit, not grow panel). */
     o->gap = 4;
+    o->box_h = (PP_H * 45) / 100;
+    o->y0 = PP_H - o->box_h;
+
+    int bw = 8, bh = 8;
+    gfx_glyph_px(g, 1, &bw, &bh);
+    o->ch = bh; /* preview / body Latin line metrics */
+    /* Same Normal Latin cell as ui_draw_chrome (preset 2 + optional latin_bump). */
+    {
+        int hint_en = 12;
+        if (g->latin_bump) hint_en = 16;
+        o->hint_y = PP_H - hint_en - 8;
+    }
+    o->prev_h = bh + 8;
+    if (o->prev_h < 20) o->prev_h = 20;
+    o->header_h = v->preview ? (22 + o->prev_h + 6) : 22;
+    o->keys_top = o->y0 + o->header_h;
+
+    int keys_bot = o->hint_y - 2;
+    int keys_span = keys_bot - o->keys_top;
+    if (keys_span < NROWS * 8) keys_span = NROWS * 8;
+    o->row_step = keys_span / NROWS;
+    o->key_h = o->row_step - 4;
+    if (o->key_h < 4) o->key_h = 4;
+
+    /* Labels prefer mid EN/AR size but never exceed the key face. */
+    int label = vkb_label_px(g);
+    int ar_label = vkb_ar_label_px(g);
+    if (ar_label > label) label = ar_label;
+    int max_label = o->key_h - 4;
+    if (max_label < 8) max_label = 8;
+    if (label > max_label) label = max_label;
+    o->cell_h = label;
+
     int max_keys = 1;
     for (int r = 0; r < NROWS - 1; r++) {
         int n = row_len(v, r);
         if (n > max_keys) max_keys = n;
     }
-    /* Key boxes fit the larger glyph (AR bump); EN/AR layouts stay aligned. */
-    int label = vkb_label_px(g);
-    int ar_label = vkb_ar_label_px(g);
-    if (ar_label > label) label = ar_label;
-    int cw = label, ch = label;
-    o->ch = ch;
-    int pad = 5;
-    if (g->font_scale >= 3 || g->en_px >= 16) pad += 3;
-    else if (g->font_scale == 2 || g->en_px >= 12) pad += 1;
-    o->cell_h = ch;
-    int min_kh = o->cell_h + pad * 2;
-    int min_kw = cw + pad * 2;
-    o->prev_h = o->cell_h + 4;
-    if (o->prev_h < 20) o->prev_h = 20;
-    /* Body mode: title only — more room for the journal/note above. */
-    o->header_h = v->preview ? (22 + o->prev_h + 6) : 22;
-
     int kb_pct = (g->font_scale >= 3) ? 82 : 75;
     o->kb_w = (PP_W * kb_pct) / 100;
     o->key_w = (o->kb_w - (max_keys - 1) * o->gap) / max_keys;
+    int min_kw = o->cell_h + 6;
     if (o->key_w < min_kw) {
         o->key_w = min_kw;
         o->kb_w = max_keys * o->key_w + (max_keys - 1) * o->gap;
@@ -339,32 +351,6 @@ static void vkb_geom(const Gfx *g, const Vkb *v, VkbGeom *o) {
         o->key_w = (o->kb_w - (max_keys - 1) * o->gap) / max_keys;
     }
     o->frame_x = (PP_W - o->kb_w) / 2;
-
-    o->row_step = min_kh + 4;
-    int keys_h = NROWS * o->row_step;
-    o->y0 = o->hint_y - 2 - keys_h - o->header_h;
-    /* Field preview may grow the panel up; body mode must not cover the text. */
-    if (v->preview && o->y0 > 200) o->y0 = 200;
-    if (o->y0 < 40) o->y0 = 40;
-    o->keys_top = o->y0 + o->header_h;
-    int keys_bot = o->hint_y - 2;
-    if (v->preview) {
-        /* Stretch keys into the taller field panel. */
-        o->row_step = (keys_bot - o->keys_top) / NROWS;
-        o->key_h = o->row_step - 4;
-        if (o->key_h < min_kh) {
-            o->key_h = min_kh;
-            o->row_step = o->key_h + 4;
-        }
-    } else {
-        /* Body mode: compact strip at the bottom; leave journal/note fully visible. */
-        o->key_h = min_kh;
-        o->row_step = o->key_h + 4;
-        o->y0 = o->hint_y - 2 - NROWS * o->row_step - o->header_h;
-        if (o->y0 < 40) o->y0 = 40;
-        o->keys_top = o->y0 + o->header_h;
-    }
-    o->box_h = PP_H - o->y0;
 }
 
 int vkb_top(const Gfx *g, const Vkb *v) {
@@ -402,9 +388,13 @@ void vkb_draw(Gfx *g, const Vkb *v) {
                       PP_W - 28, preview, g->colors.text, 1);
     }
 
-    /* EN at mid size; AR slightly larger so glyphs fill the keys better. */
+    /* Key glyphs use geom cell size so EN/AR stay inside the fixed 45% panel. */
     int saved_fs = g->font_scale, saved_en = g->en_px, saved_ar = g->ar_px;
-    gfx_set_fonts(g, 4, vkb_label_px(g), vkb_ar_label_px(g));
+    int en_label = geo.cell_h;
+    int ar_label = geo.cell_h + 2;
+    if (ar_label > geo.key_h - 4) ar_label = geo.key_h - 4;
+    if (ar_label < en_label) ar_label = en_label;
+    gfx_set_fonts(g, 4, en_label, ar_label);
 
     int ky = geo.keys_top;
     for (int r = 0; r < NROWS; r++) {
@@ -444,7 +434,10 @@ void vkb_draw(Gfx *g, const Vkb *v) {
     }
     gfx_set_fonts(g, saved_fs, saved_en, saved_ar);
 
+    /* Match ui_draw_chrome footer hint size (Normal), not body/key fonts. */
+    gfx_set_fonts(g, 2, 12, 30);
     gfx_text(g, 8, geo.hint_y,
              "A:KEY X:SPACE Y:DEL R2:NL L2:SHIFT L/R:CUR SELECT:EN/AR",
              g->colors.dim, 1);
+    gfx_set_fonts(g, saved_fs, saved_en, saved_ar);
 }

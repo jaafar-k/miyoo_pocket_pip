@@ -88,3 +88,9 @@ void input_end_frame(InputState *in, Uint32 dt_ms) {
 bool input_pressed(const InputState *in, int key) { return in->pressed[key]; }
 bool input_repeat(const InputState *in, int key) { return in->repeat[key]; }
 bool input_down(const InputState *in, int key) { return in->down[key]; }
+
+bool input_any_edge(const InputState *in) {
+    for (int i = 0; i < PP_KEY_COUNT; i++)
+        if (in->pressed[i] || in->repeat[i] || in->released[i]) return true;
+    return false;
+}

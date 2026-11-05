@@ -22,6 +22,7 @@ static void join_timekeep_path(Storage *st, char *out, size_t n) {
 static void fire_alert(Timekeep *tk, TkAlert kind, int alarm_idx, Uint32 ticks) {
     tk->alert = kind;
     tk->alert_alarm_idx = alarm_idx;
+    tk->alert_started = ticks;
     tk->alert_last_beep = ticks;
     audio_beep_done();
 }
@@ -130,6 +131,7 @@ void timekeep_dismiss_alert(Timekeep *tk) {
     }
     tk->alert = TK_ALERT_NONE;
     tk->alert_alarm_idx = -1;
+    tk->alert_started = 0;
     tk->alert_last_beep = 0;
 }
 
@@ -169,8 +171,15 @@ void timekeep_tick(Timekeep *tk, Uint32 ticks) {
         }
     }
 
+    if (tk->alert == TK_ALERT_NONE) return;
+
+    /* Auto-dismiss after 20s if START wasn't pressed. */
+    if (ticks - tk->alert_started >= 20000) {
+        timekeep_dismiss_alert(tk);
+        return;
+    }
     /* Re-beep while alert is active (~every 4s). */
-    if (tk->alert != TK_ALERT_NONE && ticks - tk->alert_last_beep >= 4000) {
+    if (ticks - tk->alert_last_beep >= 4000) {
         tk->alert_last_beep = ticks;
         audio_beep_done();
     }

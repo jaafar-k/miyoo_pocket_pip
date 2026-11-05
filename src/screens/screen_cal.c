@@ -184,7 +184,7 @@ static void draw(App *app) {
         S.hijri_view = false;
         sync_sel_to_focus(app);
     }
-    ui_draw_chrome(g, "POCKETPIP // Calendar with estimated prayer times", app->tab, app->status_clock,
+    ui_draw_chrome(g, "POCKETPIP // Calendar + est prayer times", app->tab, app->status_clock,
                    app->settings.hijri_enabled
                        ? "L2/R2:MONTH  Y:G/H  X:JUMP  A:JOURNAL"
                        : "L2/R2:MONTH  X:JUMP  A:JOURNAL");
@@ -204,7 +204,7 @@ static void draw(App *app) {
         cell_hijri_ymd(app, S.sel_d, &hy_sel, &hm_sel, &hd_sel);
 
     int title_y = panel_y + 8;
-    gfx_text_centered(g, PP_W / 2, title_y, header, g->colors.accent, 2);
+    gfx_text_centered(g, PP_W / 2, title_y, header, g->colors.accent, 2); //
     int title_cw, title_ch;
     gfx_glyph_px(g, 2, &title_cw, &title_ch);
     int below_title = title_y + title_ch + 4;
@@ -213,8 +213,13 @@ static void draw(App *app) {
     if (app->settings.hijri_enabled) {
         char hdate[96];
         date_format_hijri(hdate, sizeof(hdate), hy_sel, hm_sel, hd_sel, ar);
+        int saved = g->font_scale, sen = g->en_px, sar = g->ar_px;
+        int ar_hijri_sm = (sar * 9) / 10;
+        if (ar_hijri_sm < 12) ar_hijri_sm = 12;
+        gfx_set_fonts(g, 4, sen, ar_hijri_sm);
         gfx_text_centered(g, PP_W / 2, below_title, hdate, g->colors.accent, 1);
-        below_title += lh + 26; /* room under Hijri before weekday row */
+        gfx_set_fonts(g, saved, sen, sar);
+        below_title += lh + 22; /* room under Hijri before weekday row */
     } else {
         below_title += 8;
     }
@@ -271,26 +276,27 @@ static void draw(App *app) {
 
     /* Footer under grid: prayer times → events.
      * Tweaks (pixels):
-     *   gap_grid        — space between last calendar row and prayer headers
+     *           — space between last calendar row and prayer headers
      *   gap_pray_events — space between prayer values and first event line
      */
     {
         const int gap_pray_events = 12;
+        // last_row + 1 to account for the weekday row, * rh to get the bottom of the grid
+        int grid_bottom = grid_y + (last_row + 1) * rh; 
+        int y = grid_bottom - 12;
 
-        int grid_bottom = grid_y + (last_row + 1) * rh;
-        int y = grid_bottom;
-
-        int gy, gm, gd;
+        int gy, gm, gd; // gregorian year, month, day
         if (S.hijri_view)
             settings_hijri_to_gregorian(&app->settings, S.view_y, S.view_m, S.sel_d, &gy, &gm, &gd);
         else {
             gy = S.view_y; gm = S.view_m; gd = S.sel_d;
         }
 
-        gfx_clip_set(g, panel_x + 4, panel_y + 4, panel_w - 8, panel_h - 8);
+        // clip the drawing area to the panel
+        gfx_clip_set(g, panel_x + 4, panel_y + 2, panel_w - 8, panel_h - 8);
 
         PrayTimes pt;
-        double tz = pray_tz_offset_hours(gy, gm, gd);
+        double tz = pray_effective_tz(&app->settings, gy, gm, gd);
         if (pray_times_compute(&pt, gy, gm, gd,
                                app->settings.latitude, app->settings.longitude, tz)) {
             int ph = pray_draw_block(g, panel_x + 10, y, panel_w - 20, &pt, ar);

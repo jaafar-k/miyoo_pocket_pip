@@ -34,7 +34,7 @@ struct App {
     InputState input;       /* edge-triggered Miyoo / keyboard map */
     Storage storage;        /* paths under data/ next to the binary */
     Settings settings;      /* theme, Hijri, fonts — mirrored to settings.cfg */
-    ThemeColors theme;      /* resolved RGB from settings.theme + brightness */
+    ThemeColors theme;      /* resolved RGB from settings.theme */
     Vkb vkb;                /* on-screen keyboard overlay (modal when active) */
     Timekeep timekeep;      /* stopwatch / countdown / alert shared across tabs */
     TabId tab;              /* currently visible screen */
@@ -66,6 +66,7 @@ void screen_notes_register(ScreenFns *s);
 void screen_quests_register(ScreenFns *s);
 void screen_calc_register(ScreenFns *s);
 void screen_play_register(ScreenFns *s);
+bool screen_play_needs_anim(void); /* Snake running — keep 30 FPS */
 void screen_system_register(ScreenFns *s);
 
 #endif

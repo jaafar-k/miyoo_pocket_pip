@@ -48,9 +48,10 @@ typedef struct {
     TkAlarm alarms[PP_MAX_ALARMS];
     int alarm_count;
 
-    /* Active alert (beep + chrome flash) until dismissed with START */
+    /* Active alert (beep + chrome flash); START dismisses, or auto after 20s */
     TkAlert alert;
     int alert_alarm_idx;
+    Uint32 alert_started;   /* SDL ticks when alert fired */
     Uint32 alert_last_beep;
 } Timekeep;
 

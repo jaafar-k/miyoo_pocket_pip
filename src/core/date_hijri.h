@@ -31,7 +31,8 @@ void settings_clear_manual_hijri(Settings *s);
 
 DateYMD date_today(void);
 void date_format(const DateYMD *d, char *buf, size_t n);
-void date_format_time12(int hour24, int min, int sec, char *buf, size_t n);
+/* show_sec=0 → "H:MM AM"; show_sec=1 → "H:MM:SS AM" */
+void date_format_time12(int hour24, int min, int sec, int show_sec, char *buf, size_t n);
 const char *date_month_name(int m);
 const char *date_hijri_month_name(int m, int arabic);
 /* Zero-padded Arabic-Indic digits (U+0660..) so Adir renders them. */

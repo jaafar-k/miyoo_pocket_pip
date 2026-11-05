@@ -61,12 +61,14 @@ bool storage_load_settings(Storage *st, Settings *s) {
     s->hijri_y = 1446; s->hijri_m = 1; s->hijri_d = 1;
     s->hijri_anchor_y = 2024; s->hijri_anchor_m = 1; s->hijri_anchor_d = 1;
     s->hijri_arabic = 1; /* Arabic months/events by default */
-    /* Default: Tyre, Lebanon */
+    /* Default: Tyre, Lebanon — fixed UTC+2 (Miyoo OS TZ is often UTC). */
     s->latitude = 33.27333;
     s->longitude = 35.19389;
+    s->tz_auto = 0;
+    s->tz_hours = 2;
     s->scanlines = 1;
-    s->vignette = 1;
-    s->brightness = 100;
+    s->vignette = 0;
+    s->show_seconds = 0;
     s->font_size = 1; /* Small */
     settings_font_preset_px(1, &s->font_en_px, &s->font_ar_px);
     FILE *f = fopen(st->settings_path, "r");
@@ -92,12 +94,13 @@ bool storage_load_settings(Storage *st, Settings *s) {
         } else if (sscanf(line, "hijri_arabic=%d", &v) == 1) s->hijri_arabic = v ? 1 : 0;
         else if (sscanf(line, "latitude=%lf", &dv) == 1) s->latitude = dv;
         else if (sscanf(line, "longitude=%lf", &dv) == 1) s->longitude = dv;
+        else if (sscanf(line, "tz_auto=%d", &v) == 1) s->tz_auto = v ? 1 : 0;
+        else if (sscanf(line, "tz_hours=%d", &v) == 1) s->tz_hours = v;
         else if (sscanf(line, "scanlines=%d", &v) == 1) s->scanlines = v ? 1 : 0;
         else if (sscanf(line, "vignette=%d", &v) == 1) s->vignette = v ? 1 : 0;
+        else if (sscanf(line, "show_seconds=%d", &v) == 1) s->show_seconds = v ? 1 : 0;
         else if (sscanf(line, "brightness=%d", &v) == 1) {
-            if (v < 50) v = 50;
-            if (v > 100) v = 100;
-            s->brightness = v;
+            (void)v; /* obsolete — backlight is OS-controlled */
         } else if (sscanf(line, "font_size=%d", &v) == 1) {
             s->font_size = v;
         } else if (sscanf(line, "font_en_px=%d", &v) == 1) {
@@ -127,6 +130,8 @@ bool storage_load_settings(Storage *st, Settings *s) {
     if (s->latitude > 90.0) s->latitude = 90.0;
     if (s->longitude < -180.0) s->longitude = -180.0;
     if (s->longitude > 180.0) s->longitude = 180.0;
+    if (s->tz_hours < -12) s->tz_hours = -12;
+    if (s->tz_hours > 14) s->tz_hours = 14;
     return true;
 }
 
@@ -143,9 +148,11 @@ bool storage_save_settings(Storage *st, const Settings *s) {
     fprintf(f, "hijri_arabic=%d\n", s->hijri_arabic ? 1 : 0);
     fprintf(f, "latitude=%.5f\n", s->latitude);
     fprintf(f, "longitude=%.5f\n", s->longitude);
+    fprintf(f, "tz_auto=%d\n", s->tz_auto ? 1 : 0);
+    fprintf(f, "tz_hours=%d\n", s->tz_hours);
     fprintf(f, "scanlines=%d\n", s->scanlines);
     fprintf(f, "vignette=%d\n", s->vignette);
-    fprintf(f, "brightness=%d\n", s->brightness);
+    fprintf(f, "show_seconds=%d\n", s->show_seconds ? 1 : 0);
     fprintf(f, "font_size=%d\n", s->font_size);
     fprintf(f, "font_en_px=%d\n", s->font_en_px);
     fprintf(f, "font_ar_px=%d\n", s->font_ar_px);

@@ -103,6 +103,14 @@ double pray_tz_offset_hours(int y, int m, int d) {
     return diff / 3600.0;
 }
 
+double pray_effective_tz(const Settings *s, int y, int m, int d) {
+    if (!s || s->tz_auto) return pray_tz_offset_hours(y, m, d);
+    int h = s->tz_hours;
+    if (h < -12) h = -12;
+    if (h > 14) h = 14;
+    return (double)h;
+}
+
 bool pray_times_compute(PrayTimes *out, int y, int m, int d,
                         double lat, double lon, double tz_hours) {
     if (!out) return false;

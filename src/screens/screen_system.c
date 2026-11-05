@@ -10,12 +10,12 @@
 
 typedef enum {
     SYS_THEME = 0,
-    SYS_BRIGHT,
     SYS_FONT,
     SYS_FONT_EN,
     SYS_FONT_AR,
     SYS_SCAN,
     SYS_VIGNETTE,
+    SYS_SECONDS,
     SYS_HIJRI_ENABLE,
     SYS_HIJRI_LANG,
     SYS_HIJRI_MODE,
@@ -23,6 +23,7 @@ typedef enum {
     SYS_HIJRI_DATE,
     SYS_LAT,
     SYS_LON,
+    SYS_TZ,
     SYS_BATTERY,
     SYS_STORAGE,
     SYS_BACKUP,
@@ -153,10 +154,6 @@ static void update(App *app, Uint32 dt) {
             app->settings.theme = (ThemeId)((app->settings.theme + THEME_COUNT + dir) % THEME_COUNT);
             app_apply_theme(app);
             break;
-        case SYS_BRIGHT:
-            app->settings.brightness = ui_clamp(app->settings.brightness + dir * 5, 50, 100);
-            app_apply_theme(app);
-            break;
         case SYS_FONT:
             app->settings.font_size = ui_clamp(app->settings.font_size + dir, 1, 4);
             sync_font_px(app);
@@ -179,6 +176,9 @@ static void update(App *app, Uint32 dt) {
         case SYS_VIGNETTE:
             app->settings.vignette = app->settings.vignette ? 0 : 1;
             app_apply_theme(app);
+            break;
+        case SYS_SECONDS:
+            app->settings.show_seconds = app->settings.show_seconds ? 0 : 1;
             break;
         case SYS_HIJRI_ENABLE:
             app->settings.hijri_enabled = app->settings.hijri_enabled ? 0 : 1;
@@ -206,6 +206,17 @@ static void update(App *app, Uint32 dt) {
             nudge_coord(&app->settings.longitude, dir, step, -180.0, 180.0);
             break;
         }
+        case SYS_TZ:
+            /* Cycle AUTO ↔ UTC-12 … UTC+14 */
+            if (app->settings.tz_auto) {
+                app->settings.tz_auto = 0;
+                app->settings.tz_hours = (dir > 0) ? -12 : 14;
+            } else {
+                int h = app->settings.tz_hours + dir;
+                if (h > 14 || h < -12) app->settings.tz_auto = 1;
+                else app->settings.tz_hours = h;
+            }
+            break;
         default: break;
         }
         app_save_settings(app);
@@ -222,6 +233,10 @@ static void update(App *app, Uint32 dt) {
         if (S.sel == SYS_VIGNETTE) {
             app->settings.vignette = app->settings.vignette ? 0 : 1;
             app_apply_theme(app);
+            app_save_settings(app);
+        }
+        if (S.sel == SYS_SECONDS) {
+            app->settings.show_seconds = app->settings.show_seconds ? 0 : 1;
             app_save_settings(app);
         }
         if (S.sel == SYS_FONT) {
@@ -335,15 +350,14 @@ static void draw(App *app) {
     long free_mb = -1, total_mb = -1;
     storage_free_mb(app->storage.data, &free_mb, &total_mb);
 
-    char theme_v[32], bright_v[32], font_v[16], font_en_v[16], font_ar_v[16], scan_v[16], vig_v[16];
+    char theme_v[32], font_v[16], font_en_v[16], font_ar_v[16], scan_v[16], vig_v[16], sec_v[8];
     char en_v[8], lang_v[12], mode_v[16], offset_v[24], date_v[64];
-    char lat_v[24], lon_v[24], bat_v[32], stor_v[48], bak_v[48];
+    char lat_v[24], lon_v[24], tz_v[24], bat_v[32], stor_v[48], bak_v[48];
     int ar = app->settings.hijri_arabic;
     int fen = app->settings.font_en_px, far = app->settings.font_ar_px;
     if (app->settings.font_size <= 3)
         settings_font_preset_px(app->settings.font_size, &fen, &far);
     snprintf(theme_v, sizeof(theme_v), "%s", theme_name(app->settings.theme));
-    snprintf(bright_v, sizeof(bright_v), "%d%%", app->settings.brightness);
     if (app->settings.font_size >= 4) snprintf(font_v, sizeof(font_v), "CUSTOM");
     else if (app->settings.font_size == 3) snprintf(font_v, sizeof(font_v), "LARGE");
     else if (app->settings.font_size == 2) snprintf(font_v, sizeof(font_v), "NORMAL");
@@ -357,6 +371,7 @@ static void draw(App *app) {
     }
     snprintf(scan_v, sizeof(scan_v), "%s", app->settings.scanlines ? "ON" : "OFF");
     snprintf(vig_v, sizeof(vig_v), "%s", app->settings.vignette ? "ON" : "OFF");
+    snprintf(sec_v, sizeof(sec_v), "%s", app->settings.show_seconds ? "ON" : "OFF");
     snprintf(en_v, sizeof(en_v), "%s", hijri_on(app) ? "ON" : "OFF");
     if (!hijri_on(app)) {
         snprintf(lang_v, sizeof(lang_v), "-");
@@ -375,6 +390,10 @@ static void draw(App *app) {
     }
     snprintf(lat_v, sizeof(lat_v), "%+.2f", app->settings.latitude);
     snprintf(lon_v, sizeof(lon_v), "%+.2f", app->settings.longitude);
+    if (app->settings.tz_auto)
+        snprintf(tz_v, sizeof(tz_v), "AUTO");
+    else
+        snprintf(tz_v, sizeof(tz_v), "UTC%+d", app->settings.tz_hours);
     if (bat < 0) snprintf(bat_v, sizeof(bat_v), "N/A");
     else snprintf(bat_v, sizeof(bat_v), "%d%%%s", bat, charging ? " CHG" : "");
     if (free_mb < 0) snprintf(stor_v, sizeof(stor_v), "N/A");
@@ -385,15 +404,15 @@ static void draw(App *app) {
         snprintf(bak_v, sizeof(bak_v), "A:EXPORT");
 
     const char *labels[SYS_COUNT] = {
-        "THEME", "BRIGHTNESS", "FONT SIZE", "ENGLISH PX", "ARABIC PX", "SCANLINES", "VIGNETTE",
+        "THEME", "FONT SIZE", "ENGLISH PX", "ARABIC PX", "SCANLINES", "VIGNETTE", "SECONDS",
         "ENABLED", "LANGUAGE", "MODE", "OFFSET", "DATE",
-        "LATITUDE", "LONGITUDE",
+        "LATITUDE", "LONGITUDE", "UTC OFFSET",
         "BATTERY", "STORAGE", "BACKUP", "CONTROLS", "ABOUT"
     };
     const char *values[SYS_COUNT] = {
-        theme_v, bright_v, font_v, font_en_v, font_ar_v, scan_v, vig_v,
+        theme_v, font_v, font_en_v, font_ar_v, scan_v, vig_v, sec_v,
         en_v, lang_v, mode_v, offset_v, date_v,
-        lat_v, lon_v,
+        lat_v, lon_v, tz_v,
         bat_v, stor_v, bak_v, "VIEW", "v" PP_APP_VERSION
     };
 
@@ -404,7 +423,7 @@ static void draw(App *app) {
 
     sec_y[0] = y;
     y += gap + 4;
-    for (int i = SYS_THEME; i <= SYS_VIGNETTE; i++) {
+    for (int i = SYS_THEME; i <= SYS_SECONDS; i++) {
         item_y[i] = y;
         y += gap;
     }
@@ -418,7 +437,7 @@ static void draw(App *app) {
     y += 6;
     sec_y[2] = y;
     y += gap + 4;
-    for (int i = SYS_LAT; i <= SYS_LON; i++) {
+    for (int i = SYS_LAT; i <= SYS_TZ; i++) {
         item_y[i] = y;
         y += gap;
     }

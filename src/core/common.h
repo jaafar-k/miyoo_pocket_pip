@@ -37,6 +37,7 @@
 #define PP_W 640
 #define PP_H 480
 #define PP_FPS 30
+#define PP_IDLE_MS 100 /* input poll cadence when the frame is static */
 #define PP_APP_VERSION "1.0"
 #define PP_MAX_PATH 512
 #define PP_MAX_LINE 1024
@@ -95,9 +96,12 @@ typedef struct {
     /* Location for Tehran-method prayer times (decimal degrees). */
     double latitude;
     double longitude;
+    /* Prayer UTC offset: auto=OS localtime, else fixed hours (Miyoo often has TZ=UTC). */
+    int tz_auto;  /* 1=OS, 0=use tz_hours */
+    int tz_hours; /* -12 .. +14 when manual */
     int scanlines;    /* 0/1 */
     int vignette;     /* 0/1 — darker edges/corners (chassis inset) */
-    int brightness;   /* 50..100 */
+    int show_seconds; /* 0/1 — clock seconds on TIME + status bar */
     int font_size;    /* 1=small, 2=normal, 3=large, 4=custom */
     int font_en_px;   /* Latin cell height in px (used when custom) */
     int font_ar_px;   /* Arabic/Adir cell height in px (used when custom) */

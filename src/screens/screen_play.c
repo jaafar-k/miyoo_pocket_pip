@@ -453,24 +453,38 @@ static void draw_robco(Gfx *g, int py) {
         int col = i / per, row = i % per;
         int cell_x = list_x + col * col_w;
         int cell_y = list_top + row * row_h;
-        int y = cell_y + (row_h - text_h) / 2;
-        char line[48];
+        int text_x = cell_x + 10;
+        int text_w = col_w - 20;
+        bool has_lik = S.rob_likeness[i] >= 0;
+        /* Two-line stack when scored; keep vertically centered in the cell. */
+        int block_h = has_lik ? (text_h + text_h) : text_h;
+        int y = cell_y + (row_h - block_h) / 2;
+        char left[32];
         unsigned hex = 0xF000 + (unsigned)(i * 7);
-        if (S.rob_likeness[i] >= 0)
-            snprintf(line, sizeof(line), "0x%04X  %s  [%d/5]", hex, S.rob_words[i], S.rob_likeness[i]);
-        else
-            snprintf(line, sizeof(line), "0x%04X  %s", hex, S.rob_words[i]);
+        snprintf(left, sizeof(left), "0x%04X  %s", hex, S.rob_words[i]);
         Uint32 colc = (i == S.rob_sel) ? g->colors.accent : g->colors.text;
         if (i == S.rob_sel) {
             gfx_fill(g, cell_x + 2, cell_y + 2, col_w - 10, row_h - 4, g->colors.panel);
             gfx_rect(g, cell_x + 2, cell_y + 2, col_w - 10, row_h - 4, g->colors.border);
         }
-        gfx_text(g, cell_x + 10, y, line, colc, 1);
+        gfx_text_clipped(g, text_x, y, text_w, left, colc, 1);
+        if (has_lik) {
+            char lik[16];
+            snprintf(lik, sizeof(lik), "%d/5", S.rob_likeness[i]);
+            /* Indent under the word (skip "0xXXXX  ") using body metrics. */
+            int word_x = text_x + gfx_text_w(g, "0x0000  ", 1);
+            int saved_scale = g->font_scale, saved_en = g->en_px, saved_ar = g->ar_px;
+            int sm = saved_en >= 12 ? saved_en - 3 : (saved_en > 6 ? saved_en - 2 : saved_en);
+            if (sm < 6) sm = 6;
+            gfx_set_fonts(g, 4, sm, saved_ar);
+            gfx_text(g, word_x, y + text_h, lik, g->colors.dim, 1);
+            gfx_set_fonts(g, saved_scale, saved_en, saved_ar);
+        }
     }
 
     const char *msg = NULL;
     if (S.rob_won) msg = "ACCESS GRANTED";
-    else if (S.rob_lost) msg = "TERMINAL LOCKED — Y:RESET";
+    else if (S.rob_lost) msg = "TERMINAL LOCKED - Y:RESET";
     if (msg) gfx_text_centered(g, PP_W / 2, py + UI_CONTENT_H - 24, msg, g->colors.accent, 1);
 }
 
@@ -563,6 +577,10 @@ static void draw(App *app) {
     case PLAY_2048:  draw_2048(g, py); break;
     case PLAY_MORSE: draw_morse(g, py); break;
     }
+}
+
+bool screen_play_needs_anim(void) {
+    return S.mode == PLAY_SNAKE && !S.sn_dead && !S.sn_paused;
 }
 
 void screen_play_register(ScreenFns *s) {

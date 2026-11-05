@@ -1,12 +1,11 @@
 /*
  * App lifecycle + main loop.
  *
- * Frame pipeline (like requestAnimationFrame):
- *   1. Cap to PP_FPS with SDL_Delay
- *   2. Poll SDL events → InputState
- *   3. If VKB open: only the keyboard gets input; else handle global L/R tabs + screen update
- *   4. Draw active screen, then VKB / status tick overlays
- *   5. Flip the SDL surface
+ * Frame pipeline:
+ *   1. Poll SDL events → InputState
+ *   2. If VKB open: only the keyboard gets input; else handle global L/R tabs + screen update
+ *   3. Draw + Flip only when something changed or animation is active
+ *   4. Cap to PP_FPS while animating; sleep longer (PP_IDLE_MS) when static
  */
 #include "app.h"
 #include "ui.h"
@@ -29,7 +28,7 @@ const char *app_tab_hints(TabId tab) {
 
 /* Rebuild ThemeColors + push scanlines/fonts into Gfx after a SYS change. */
 void app_apply_theme(App *app) {
-    theme_apply(app->settings.theme, app->settings.brightness, &app->theme);
+    theme_apply(app->settings.theme, &app->theme);
     gfx_set_theme(&app->gfx, &app->theme, app->settings.scanlines, app->settings.vignette);
     gfx_set_fonts(&app->gfx, app->settings.font_size,
                   app->settings.font_en_px, app->settings.font_ar_px);
@@ -127,6 +126,7 @@ static void update_clock_str(App *app) {
     time_t t = time(NULL);
     struct tm *tm = localtime(&t);
     date_format_time12(tm->tm_hour, tm->tm_min, tm->tm_sec,
+                       app->settings.show_seconds,
                        app->status_clock, sizeof(app->status_clock));
 }
 
@@ -251,20 +251,32 @@ static void app_quit_splash(App *app) {
     }
 }
 
+/* Continuous paint at PP_FPS — marquees, timers, alerts, Snake. */
+static bool app_needs_anim(const App *app) {
+    if (app->timekeep.alert != TK_ALERT_NONE) return true;
+    if (app->status_tick[0] && app->ticks < app->status_tick_until) return true;
+    if (app->tab == TAB_TIME) return true; /* wird/hadith marquee + live clock */
+    if (app->tab == TAB_PLAY && screen_play_needs_anim()) return true;
+    return false;
+}
+
 void app_run(App *app) {
     app_boot_splash(app);
     Uint32 last = SDL_GetTicks();
+    bool force_draw = true; /* paint once after splash */
     while (app->running) {
-        /* --- timing: aim for a steady PP_FPS --- */
         Uint32 now = SDL_GetTicks();
         Uint32 dt = now - last;
-        if (dt < (1000 / PP_FPS)) {
-            SDL_Delay((1000 / PP_FPS) - dt);
-            now = SDL_GetTicks();
-            dt = now - last;
-        }
+        if (dt < 1) dt = 1;
         last = now;
         app->ticks = now;
+
+        char prev_clock[32];
+        snprintf(prev_clock, sizeof(prev_clock), "%s", app->status_clock);
+        bool prev_vkb = app->vkb.active;
+        TabId prev_tab = app->tab;
+        TkAlert prev_alert = app->timekeep.alert;
+
         timekeep_tick(&app->timekeep, app->ticks);
         update_clock_str(app);
 
@@ -307,12 +319,26 @@ void app_run(App *app) {
                 app->screens[app->tab].update(app, dt);
         }
 
-        /* --- draw: screen → optional VKB → status tick → flip --- */
-        gfx_begin(&app->gfx);
-        if (app->screens[app->tab].draw) app->screens[app->tab].draw(app);
-        if (app->vkb.active) vkb_draw(&app->gfx, &app->vkb);
-        app_draw_status_tick(app);
-        gfx_end(&app->gfx);
+        bool anim = app_needs_anim(app);
+        bool dirty = force_draw || anim || input_any_edge(&app->input)
+            || prev_tab != app->tab
+            || prev_vkb != app->vkb.active
+            || prev_alert != app->timekeep.alert
+            || strcmp(prev_clock, app->status_clock) != 0;
+
+        if (dirty) {
+            gfx_begin(&app->gfx);
+            if (app->screens[app->tab].draw) app->screens[app->tab].draw(app);
+            if (app->vkb.active) vkb_draw(&app->gfx, &app->vkb);
+            app_draw_status_tick(app);
+            gfx_end(&app->gfx);
+            force_draw = false;
+        }
+
+        /* Pace: full FPS while animating; longer sleep when the screen is static. */
+        Uint32 target = anim ? (Uint32)(1000 / PP_FPS) : (Uint32)PP_IDLE_MS;
+        Uint32 elapsed = SDL_GetTicks() - now;
+        if (elapsed < target) SDL_Delay(target - elapsed);
     }
     app_quit_splash(app);
 }

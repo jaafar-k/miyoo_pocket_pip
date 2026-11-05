@@ -48,5 +48,7 @@ void input_end_frame(InputState *in, Uint32 dt_ms); /* advance hold-repeat timer
 bool input_pressed(const InputState *in, int key);
 bool input_repeat(const InputState *in, int key);
 bool input_down(const InputState *in, int key);
+/* True if any key had a press/repeat/release edge this frame. */
+bool input_any_edge(const InputState *in);
 
 #endif

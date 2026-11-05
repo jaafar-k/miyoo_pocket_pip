@@ -179,11 +179,14 @@ void date_format(const DateYMD *d, char *buf, size_t n) {
     snprintf(buf, n, "%04d-%02d-%02d", d->y, d->m, d->d);
 }
 
-void date_format_time12(int hour24, int min, int sec, char *buf, size_t n) {
+void date_format_time12(int hour24, int min, int sec, int show_sec, char *buf, size_t n) {
     const char *ampm = hour24 >= 12 ? "PM" : "AM";
     int h = hour24 % 12;
     if (h == 0) h = 12;
-    snprintf(buf, n, "%d:%02d:%02d %s", h, min, sec, ampm);
+    if (show_sec)
+        snprintf(buf, n, "%d:%02d:%02d %s", h, min, sec, ampm);
+    else
+        snprintf(buf, n, "%d:%02d %s", h, min, ampm);
 }
 
 const char *date_month_name(int m) {
