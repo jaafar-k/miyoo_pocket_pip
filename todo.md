@@ -1,4 +1,4 @@
-- Tasks tab — Pip-Boy “QUESTS”: optional due dates. All in 1 txt file. Separate into 2 table, Active and Complete. Allow editing and deletion. A face-button toggles completion status for selected quest.
+- ~~Tasks tab — Pip-Boy “QUESTS”: optional due dates. All in 1 txt file. Separate into 2 table, Active and Complete. Allow editing and deletion. A face-button toggles completion status for selected quest.~~
 - ~~visual: Theme packs: CRT phosphor variants, high-contrast, monochrome.~~
 - ~~visual: Corner vignette / darker edges so the panel feels inset in a chassis.~~
 - ~~Boot splash: 0.5s “ROBCO INDUSTRIES (TM) TERMLINK PROTOCOL” → “POCKETPIP v1.x” then tabs.~~

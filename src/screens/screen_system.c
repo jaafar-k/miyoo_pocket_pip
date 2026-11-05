@@ -274,8 +274,8 @@ static void draw(App *app) {
         gfx_fill(g, 60, 130, PP_W - 120, 200, g->colors.panel);
         gfx_rect(g, 60, 130, PP_W - 120, 200, g->colors.accent);
         gfx_text_centered(g, PP_W / 2, 150, "EXPORT DATA BACKUP?", g->colors.accent, 1);
-        gfx_text_centered(g, PP_W / 2, 180, "Copies data/ to backup/YYYYMMDD/", g->colors.text, 1);
-        gfx_text_centered(g, PP_W / 2, 200, "under this app folder on the SD.", g->colors.text, 1);
+        gfx_text_centered(g, PP_W / 2, 180, "Copies data/ (notes, journal, quests…)", g->colors.text, 1);
+        gfx_text_centered(g, PP_W / 2, 200, "to backup/YYYYMMDD/ on the SD.", g->colors.text, 1);
         gfx_text_centered(g, PP_W / 2, 230, "Does not touch Onion Saves/Roms.", g->colors.dim, 1);
         gfx_text_centered(g, PP_W / 2, 260, "Live data is never overwritten.", g->colors.dim, 1);
         gfx_text_centered(g, PP_W / 2, 295, "A:BACKUP  B:CANCEL", g->colors.accent, 1);
@@ -293,11 +293,12 @@ static void draw(App *app) {
             "X             Context (lap/jump/rename)",
             "Y             Alternate mode / clear",
             "START         Dismiss alarm / VKB OK",
-            "SELECT        Delete note/alarm / VKB EN↔AR",
+            "SELECT        Delete note/quest/alarm / VKB EN↔AR",
             "VKB           A:key X:space Y:del L2:shift",
             "VKB           L1/R1:cursor  edges wrap",
             "Y on TIME     Clock/SW/CD/Alarm modes",
-            "L2 / R2       Cal month / Notes / presets",
+            "A on QUEST    Toggle quest complete",
+            "L2 / R2       Cal month / Notes / Quest due",
             "SELECT+L/R    Fine-tune lat/lon (0.01)",
             "MENU          Quit PocketPip",
             "",

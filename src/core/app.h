@@ -53,6 +53,7 @@ void screen_time_register(ScreenFns *s);
 void screen_cal_register(ScreenFns *s);
 void screen_journal_register(ScreenFns *s);
 void screen_notes_register(ScreenFns *s);
+void screen_quests_register(ScreenFns *s);
 void screen_calc_register(ScreenFns *s);
 void screen_system_register(ScreenFns *s);
 

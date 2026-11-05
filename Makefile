@@ -21,6 +21,7 @@ SRC := \
 	src/screens/screen_cal.c \
 	src/screens/screen_journal.c \
 	src/screens/screen_notes.c \
+	src/screens/screen_quests.c \
 	src/screens/screen_calc.c \
 	src/screens/screen_system.c
 

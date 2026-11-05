@@ -9,6 +9,14 @@ typedef struct {
     char group[PP_MAX_GROUP_NAME]; /* empty = ungrouped */
 } NoteInfo;
 
+/* One line in data/quests.txt: done|YYYY-MM-DD|title  (due empty if none) */
+typedef struct {
+    int done; /* 0/1 */
+    int has_due; /* 0/1 */
+    int due_y, due_m, due_d;
+    char title[PP_MAX_QUEST_TITLE];
+} Quest;
+
 typedef struct {
     char root[PP_MAX_PATH];
     char data[PP_MAX_PATH];
@@ -17,6 +25,7 @@ typedef struct {
     char settings_path[PP_MAX_PATH];
     char calc_path[PP_MAX_PATH];
     char notes_meta_path[PP_MAX_PATH];
+    char quests_path[PP_MAX_PATH];
 } Storage;
 
 bool storage_init(Storage *st, const char *argv0);
@@ -39,6 +48,9 @@ bool storage_notes_delete_meta(Storage *st, const char *name);
 bool storage_note_path(Storage *st, const char *name, char *out, size_t n);
 bool storage_delete_file(const char *path);
 bool storage_rename_file(const char *from, const char *to);
+
+bool storage_load_quests(Storage *st, Quest *out, int max, int *count);
+bool storage_save_quests(Storage *st, const Quest *quests, int count);
 
 bool storage_battery(int *percent, bool *charging);
 bool storage_free_mb(const char *path, long *free_mb, long *total_mb);

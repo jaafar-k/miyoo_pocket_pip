@@ -34,8 +34,9 @@ Also: [Stopwatch](screenshots/09_stopwatch.png).
 | **CAL** | Gregorian or Hijri month grid (Y toggles), event dots, L2/R2 month nav, quick jump, open journal for day |
 | **JRNL** | Daily plain-text entries (EN/AR keyboard); header shows weekday + Gregorian, Hijri underneath (dimmer) |
 | **NOTE** | Plain-text notes with groups, pins, EN/AR keyboard, create/rename/delete/search |
+| **QUEST** | Tasks with optional due dates; ACTIVE / COMPLETE tabs; A toggles done; edit / delete |
 | **CALC** | Arithmetic, percent, persistent history |
-| **SYS** | Themes (green/amber/blue), scanlines, brightness, font size, Hijri enable / language (EN\|AR) / AUTO\|MANUAL / offset, battery & storage |
+| **SYS** | Themes (green/amber/blue), scanlines, brightness, font size, Hijri enable / language (EN\|AR) / AUTO\|MANUAL / offset, battery & storage, data backup |
 
 ## Controls
 
@@ -48,8 +49,8 @@ Also: [Stopwatch](screenshots/09_stopwatch.png).
 | X | Context (lap / jump / rename / history) |
 | Y | Mode / clear / new / today / G↔H calendar |
 | Start | VKB OK / note filter |
-| Select | Delete note (confirm); VKB EN↔AR |
-| L2 / R2 | Calendar month; Notes pin / assign group; countdown presets |
+| Select | Delete note/quest (confirm); VKB EN↔AR |
+| L2 / R2 | Calendar month; Notes pin / assign group; Quest due date; countdown presets |
 | Menu | Quit |
 
 Desktop aliases: arrows, Z=A, X=B, A=Y, S=X, Q=L, W=R, C=Select, V=Start, Esc=Menu.
@@ -62,7 +63,10 @@ Stored next to the binary under `data/`:
 - `journal/YYYY-MM-DD.txt` — daily journal
 - `notes/*.txt` — notes
 - `notes_meta.cfg` — note pin + group metadata
+- `quests.txt` — quests (`done|YYYY-MM-DD|title`, due optional)
 - `calc_history.txt` — calculator history
+
+SYS → BACKUP copies all of `data/` (including quests) to `backup/YYYYMMDD/` under the app folder.
 
 Hijri uses the civil/tabular Islamic calendar with AUTO day offset (−3…+3) or a MANUAL anchored date. With **LANGUAGE=AR**, month names, events, and digits use Arabic (Adir).
 

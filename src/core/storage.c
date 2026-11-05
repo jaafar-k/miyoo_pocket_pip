@@ -1,4 +1,5 @@
 #include "storage.h"
+#include "date_hijri.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -34,6 +35,7 @@ bool storage_init(Storage *st, const char *argv0) {
     join2(st->settings_path, sizeof(st->settings_path), st->data, "settings.cfg");
     join2(st->calc_path, sizeof(st->calc_path), st->data, "calc_history.txt");
     join2(st->notes_meta_path, sizeof(st->notes_meta_path), st->data, "notes_meta.cfg");
+    join2(st->quests_path, sizeof(st->quests_path), st->data, "quests.txt");
     return storage_ensure_dirs(st);
 }
 
@@ -373,6 +375,82 @@ bool storage_notes_delete_meta(Storage *st, const char *name) {
     return storage_notes_save_meta(st, notes, w);
 }
 
+bool storage_load_quests(Storage *st, Quest *out, int max, int *count) {
+    if (count) *count = 0;
+    if (!st || !out || !count || max <= 0) return false;
+    FILE *f = fopen(st->quests_path, "r");
+    if (!f) return true; /* empty is fine */
+    char line[PP_MAX_LINE];
+    while (fgets(line, sizeof(line), f) && *count < max) {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = 0;
+        if (nl && nl > line && nl[-1] == '\r') nl[-1] = 0;
+        if (!line[0] || line[0] == '#') continue;
+
+        char *p1 = strchr(line, '|');
+        if (!p1) continue;
+        *p1 = 0;
+        char *p2 = strchr(p1 + 1, '|');
+        if (!p2) continue;
+        *p2 = 0;
+
+        Quest *q = &out[*count];
+        memset(q, 0, sizeof(*q));
+        q->done = atoi(line) ? 1 : 0;
+        /* due: empty or YYYY-MM-DD */
+        if (p1[1]) {
+            int y = 0, m = 0, d = 0;
+            if (sscanf(p1 + 1, "%d-%d-%d", &y, &m, &d) == 3 &&
+                date_valid_gregorian(y, m, d)) {
+                q->has_due = 1;
+                q->due_y = y;
+                q->due_m = m;
+                q->due_d = d;
+            }
+        }
+        snprintf(q->title, sizeof(q->title), "%s", p2 + 1);
+        if (!q->title[0]) continue;
+        (*count)++;
+    }
+    fclose(f);
+    return true;
+}
+
+static void quest_title_sanitize(char *dst, size_t n, const char *src) {
+    size_t w = 0;
+    if (!dst || n == 0) return;
+    if (!src) { dst[0] = 0; return; }
+    for (const char *p = src; *p && w + 1 < n; p++) {
+        char c = *p;
+        if (c == '|' || c == '\n' || c == '\r') c = ' ';
+        dst[w++] = c;
+    }
+    dst[w] = 0;
+}
+
+bool storage_save_quests(Storage *st, const Quest *quests, int count) {
+    if (!st || (!quests && count > 0)) return false;
+    FILE *f = fopen(st->quests_path, "w");
+    if (!f) return false;
+    fprintf(f, "# PocketPip quests: done|due|title\n");
+    for (int i = 0; i < count; i++) {
+        if (!quests[i].title[0]) continue;
+        char title[PP_MAX_QUEST_TITLE];
+        quest_title_sanitize(title, sizeof(title), quests[i].title);
+        if (!title[0]) continue;
+        if (quests[i].has_due) {
+            fprintf(f, "%d|%04d-%02d-%02d|%s\n",
+                    quests[i].done ? 1 : 0,
+                    quests[i].due_y, quests[i].due_m, quests[i].due_d,
+                    title);
+        } else {
+            fprintf(f, "%d||%s\n", quests[i].done ? 1 : 0, title);
+        }
+    }
+    fclose(f);
+    return true;
+}
+
 bool storage_battery(int *percent, bool *charging) {
     *percent = -1;
     *charging = false;
@@ -547,7 +625,7 @@ bool storage_backup_data(Storage *st, StorageBackupResult *out) {
         fprintf(f, "files=%d\n", files);
         fprintf(f, "dirs=%d\n", dirs);
         fprintf(f, "errors=%d\n", errors);
-        fprintf(f, "note=Snapshot of data/ only. Safe for Onion — stays under this app folder.\n");
+        fprintf(f, "note=Snapshot of data/ (settings, journal, notes, quests, calc). Onion-safe.\n");
         fclose(f);
         files++;
     } else {

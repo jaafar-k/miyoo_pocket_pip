@@ -36,6 +36,8 @@
 #define PP_MAX_LAPS 32
 #define PP_MAX_HISTORY 32
 #define PP_MAX_NOTES 128
+#define PP_MAX_QUESTS 128
+#define PP_MAX_QUEST_TITLE 160
 #define PP_MAX_SEARCH 64
 #define PP_MAX_GROUPS 16
 #define PP_MAX_GROUP_NAME 32
@@ -45,6 +47,7 @@ typedef enum {
     TAB_CAL,
     TAB_JOURNAL,
     TAB_NOTES,
+    TAB_QUESTS,
     TAB_CALC,
     TAB_SYSTEM,
     TAB_COUNT
