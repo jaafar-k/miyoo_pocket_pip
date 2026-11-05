@@ -130,7 +130,9 @@ bool gfx_init(Gfx *g, const char *title) {
     }
     SDL_ShowCursor(SDL_DISABLE);
     g->font_scale = 1;
-    g->font_face = 0;
+    g->en_px = 8;
+    g->ar_px = 23;
+    g->latin_bump = 0;
     g->scanlines = 1;
     return true;
 }
@@ -145,43 +147,74 @@ void gfx_set_theme(Gfx *g, const ThemeColors *c, int scanlines) {
     g->scanlines = scanlines;
 }
 
+static int clamp_en_px(int px) {
+    if (px < 6) px = 6;
+    if (px > 32) px = 32;
+    return px;
+}
+
+static int clamp_ar_px(int px) {
+    if (px < 12) px = 12;
+    if (px > 48) px = 48;
+    return px;
+}
+
 void gfx_set_font_size(Gfx *g, int font_size) {
+    gfx_set_fonts(g, font_size, g->en_px, g->ar_px);
+}
+
+void gfx_set_fonts(Gfx *g, int font_size, int en_px, int ar_px) {
     if (font_size < 1) font_size = 1;
-    if (font_size > 3) font_size = 3;
+    if (font_size > 4) font_size = 4;
     g->font_scale = font_size;
+    if (font_size <= 3) {
+        settings_font_preset_px(font_size, &g->en_px, &g->ar_px);
+    } else {
+        g->en_px = clamp_en_px(en_px);
+        g->ar_px = clamp_ar_px(ar_px);
+    }
 }
 
-void gfx_set_font_face(Gfx *g, int font_face) {
-    g->font_face = font_face ? 1 : 0;
-}
-
-/* CRT: 8x8→8/12/16. BOOK: Libron Latin + 29LT Adir Arabic. */
-static void face_scale(const Gfx *g, int relative, int src_w, int src_h, int *cw, int *ch) {
-    int num = 1, den = 1;
-    if (g->font_scale == 2) { num = 3; den = 2; }
-    else if (g->font_scale >= 3) { num = 2; den = 1; }
+/* Effective Latin cell px (optional body bump toward Adir). */
+static int effective_en_px(const Gfx *g, int relative) {
+    int px = g->en_px;
+    if (g->latin_bump) {
+        if (px <= 8) px = 12;
+        else if (px <= 12) px = 16;
+        else px += 4;
+    }
     if (relative < 1) relative = 1;
-    int w = src_w * num / den * relative;
-    int h = src_h * num / den * relative;
-    if (w < 1) w = 1;
-    if (h < 1) h = 1;
-    if (cw) *cw = w;
-    if (ch) *ch = h;
+    px *= relative;
+    if (px < 1) px = 1;
+    return px;
+}
+
+static int effective_ar_px(const Gfx *g, int relative) {
+    int px = g->ar_px;
+    if (relative < 1) relative = 1;
+    px *= relative;
+    if (px < 1) px = 1;
+    return px;
 }
 
 void gfx_glyph_px(const Gfx *g, int relative, int *cw, int *ch) {
-    int base_w = 8, base_h = 8;
-    if (g->font_face == 1) {
-        base_w = FONT_BOOK_LAT_W;
-        base_h = FONT_BOOK_H;
-    }
-    face_scale(g, relative, base_w, base_h, cw, ch);
+    int px = effective_en_px(g, relative);
+    if (cw) *cw = px;
+    if (ch) *ch = px;
 }
 
-static int book_is_arabic_cp(unsigned cp) {
+void gfx_adir_cell_px(const Gfx *g, int *cw, int *ch) {
+    int px = effective_ar_px(g, 1);
+    if (cw) *cw = px;
+    if (ch) *ch = px;
+}
+
+static int is_arabic_cp(unsigned cp) {
     if (cp == 0x060C || cp == 0x061B || cp == 0x061F || cp == 0x0640) return 1;
-    /* Fullwidth / Unicode punct used only in Arabic Hijri strings (ASCII - stays Latin) */
+    /* Fullwidth / Unicode punct — Arabic UI only (ASCII stays Latin elsewhere) */
     if (cp == 0xFF08 || cp == 0xFF09 || cp == 0xFF0B || cp == 0x2212) return 1;
+    if (cp == 0xFF0F || cp == 0xFF3B || cp == 0xFF3D || cp == 0xFF0A) return 1;
+    if (cp == 0xFF1C || cp == 0xFF1E || cp == 0xFF1A) return 1;
     if (cp >= 0x0660 && cp <= 0x0669) return 1;
     if (cp >= 0xFE80 && cp <= 0xFEFC) return 1;
     if (arabic_base_letter(cp)) return 1;
@@ -416,15 +449,24 @@ static void blend_pixel(Gfx *g, int x, int y, Uint32 rgb24, int a) {
     else if (bpp == 4) *(Uint32 *)p = c;
 }
 
-/* Baked Adir size for the current UI font size (1x, 1.5x, 2x). */
-static int adir_size(const Gfx *g) {
-    int s = g->font_scale - 1;
-    return s < 0 ? 0 : s >= ADIR_SIZES ? ADIR_SIZES - 1 : s;
+/* Baked Adir cell height (baseline + descender room) for a bake index. */
+static int adir_bake_cell(int bake) {
+    if (bake < 0) bake = 0;
+    if (bake >= ADIR_SIZES) bake = ADIR_SIZES - 1;
+    return ADIR_BASELINE[bake] + 8;
 }
 
-/* Resolve 29LT Adir glyph (always used for Arabic). */
-static const AdirGlyph *adir_glyph(const Gfx *g, unsigned cp) {
-    const AdirGlyph *set = ADIR_GLYPH[adir_size(g)];
+/* Pick largest bake that fits under target cell (then scale up). */
+static int adir_pick_bake(int target_px) {
+    int best = 0;
+    for (int i = 0; i < ADIR_SIZES; i++) {
+        if (adir_bake_cell(i) <= target_px) best = i;
+    }
+    return best;
+}
+
+static const AdirGlyph *adir_glyph_at(int bake, unsigned cp) {
+    const AdirGlyph *set = ADIR_GLYPH[bake];
     if (cp >= 0xFEF5 && cp <= 0xFEFC) return &set[ADIR_LAMALEF + (cp - 0xFEF5)];
     if (cp == 0x060C) return &set[ADIR_COMMA];
     if (cp == 0x061B) return &set[ADIR_SEMI];
@@ -433,37 +475,60 @@ static const AdirGlyph *adir_glyph(const Gfx *g, unsigned cp) {
     if (cp == 0xFF09) return &set[ADIR_RPAREN];
     if (cp == 0x2212) return &set[ADIR_MINUS];
     if (cp == 0xFF0B) return &set[ADIR_PLUS];
+    if (cp == 0xFF0F) return &set[ADIR_SLASH];
+    if (cp == 0xFF3B) return &set[ADIR_LBRACK];
+    if (cp == 0xFF3D) return &set[ADIR_RBRACK];
+    if (cp == 0xFF0A) return &set[ADIR_STAR];
+    if (cp == 0xFF1C) return &set[ADIR_LT];
+    if (cp == 0xFF1E) return &set[ADIR_GT];
+    if (cp == 0xFF1A) return &set[ADIR_COLON];
     if (cp >= 0x0660 && cp <= 0x0669) return &set[ADIR_DIGIT + (cp - 0x0660)];
     unsigned base = cp == 0x0640 ? 0x0640 : arabic_base_letter(cp);
     if (base < 0x0621 || base > 0x064A) base = 0x0621;
     return &set[(base - 0x0621) * 4 + arabic_join_form(cp)];
 }
 
-/* Draw Adir glyph with its true bearings/baseline; `rel` is an integer upscale. */
-static int adir_draw(Gfx *g, int x, int y, unsigned cp, Uint32 color, int rel) {
-    const AdirGlyph *ag = adir_glyph(g, cp);
+/* Draw Adir scaled so its cell height matches target_px (nearest-neighbor). */
+static int adir_draw(Gfx *g, int x, int y, unsigned cp, Uint32 color, int target_px) {
+    if (target_px < 1) target_px = 1;
+    int bake = adir_pick_bake(target_px);
+    int src_cell = adir_bake_cell(bake);
+    const AdirGlyph *ag = adir_glyph_at(bake, cp);
     int bpr = (ag->w + 1) / 2;
-    int gx = x + ag->left * rel;
-    int gy = y + (ADIR_BASELINE[adir_size(g)] - ag->top) * rel;
+    /* Map bake-space → target cell space. */
+    int gx0 = x + ag->left * target_px / src_cell;
+    int gy0 = y + (ADIR_BASELINE[bake] - ag->top) * target_px / src_cell;
     for (int row = 0; row < ag->h; row++) {
         const unsigned char *src = ADIR_BITS + ag->off + row * bpr;
+        int y0 = gy0 + row * target_px / src_cell;
+        int y1 = gy0 + (row + 1) * target_px / src_cell;
+        int rh = y1 - y0;
+        if (rh < 1) rh = 1;
         for (int col = 0; col < ag->w; col++) {
             int a = (src[col >> 1] >> ((col & 1) * 4)) & 0x0F;
             if (!a) continue;
-            for (int dy = 0; dy < rel; dy++)
-                for (int dx = 0; dx < rel; dx++)
-                    blend_pixel(g, gx + col * rel + dx, gy + row * rel + dy, color, a * 17);
+            int x0 = gx0 + col * target_px / src_cell;
+            int x1 = gx0 + (col + 1) * target_px / src_cell;
+            int rw = x1 - x0;
+            if (rw < 1) rw = 1;
+            for (int dy = 0; dy < rh; dy++)
+                for (int dx = 0; dx < rw; dx++)
+                    blend_pixel(g, x0 + dx, y0 + dy, color, a * 17);
         }
     }
-    return ag->adv * rel;
+    return ag->adv * target_px / src_cell;
 }
 
 /* Horizontal advance of one prepared codepoint. */
 static int cp_advance(const Gfx *g, unsigned cp, int scale) {
     int dw, dh;
-    if (book_is_arabic_cp(cp)) return adir_glyph(g, cp)->adv * (scale < 1 ? 1 : scale);
-    if (g->font_face == 1) face_scale(g, scale, FONT_BOOK_LAT_W, FONT_BOOK_H, &dw, &dh);
-    else gfx_glyph_px(g, scale, &dw, &dh);
+    if (is_arabic_cp(cp)) {
+        int bake = adir_pick_bake(effective_ar_px(g, scale));
+        int src_cell = adir_bake_cell(bake);
+        int target = effective_ar_px(g, scale);
+        return adir_glyph_at(bake, cp)->adv * target / src_cell;
+    }
+    gfx_glyph_px(g, scale, &dw, &dh);
     return dw;
 }
 
@@ -471,26 +536,10 @@ int gfx_codepoint(Gfx *g, int x, int y, unsigned cp, Uint32 color, int scale) {
     int dst_w, dst_h;
     gfx_glyph_px(g, scale, &dst_w, &dst_h);
 
-    /* Arabic always from 29LT Adir, rendered exactly as baked from the font. */
-    if (book_is_arabic_cp(cp))
-        return adir_draw(g, x, y, cp, color, scale < 1 ? 1 : scale);
+    /* Arabic from 29LT Adir (scaled to ar_px); Latin from CRT (en_px). */
+    if (is_arabic_cp(cp))
+        return adir_draw(g, x, y, cp, color, effective_ar_px(g, scale));
 
-    /* Libron Latin */
-    if (g->font_face == 1) {
-        const unsigned char *glyph;
-        if (cp < 128) {
-            unsigned char c = (unsigned char)cp;
-            if (c < 32) c = '?';
-            glyph = FONT_BOOK_LATIN[c - 32];
-        } else {
-            glyph = FONT_BOOK_LATIN['?' - 32];
-        }
-        face_scale(g, scale, FONT_BOOK_LAT_W, FONT_BOOK_H, &dst_w, &dst_h);
-        blit_glyph(g, x, y, glyph, color, FONT_BOOK_LAT_W, FONT_BOOK_H, dst_w, dst_h);
-        return dst_w;
-    }
-
-    /* CRT Latin (and non-Arabic fallbacks) */
     const unsigned char *glyph;
     if (cp < 128) {
         unsigned char c = (unsigned char)cp;

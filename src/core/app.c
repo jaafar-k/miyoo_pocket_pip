@@ -17,8 +17,8 @@ const char *app_tab_hints(TabId tab) {
 void app_apply_theme(App *app) {
     theme_apply(app->settings.theme, app->settings.brightness, &app->theme);
     gfx_set_theme(&app->gfx, &app->theme, app->settings.scanlines);
-    gfx_set_font_size(&app->gfx, app->settings.font_size);
-    gfx_set_font_face(&app->gfx, app->settings.font_face);
+    gfx_set_fonts(&app->gfx, app->settings.font_size,
+                  app->settings.font_en_px, app->settings.font_ar_px);
 }
 
 void app_save_settings(App *app) {

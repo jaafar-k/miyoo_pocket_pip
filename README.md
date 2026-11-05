@@ -35,7 +35,7 @@ Also: [Stopwatch](screenshots/09_stopwatch.png).
 | **JRNL** | Daily plain-text entries (EN/AR keyboard); header shows weekday + Gregorian, Hijri underneath (dimmer) |
 | **NOTE** | Plain-text notes with groups, pins, EN/AR keyboard, create/rename/delete/search |
 | **CALC** | Arithmetic, percent, persistent history |
-| **SYS** | Themes (green/amber/blue), scanlines, brightness, font size/face (CRT or Libron+Adir), Hijri enable / language (EN\|AR) / AUTO\|MANUAL / offset, battery & storage |
+| **SYS** | Themes (green/amber/blue), scanlines, brightness, font size, Hijri enable / language (EN\|AR) / AUTO\|MANUAL / offset, battery & storage |
 
 ## Controls
 
@@ -58,7 +58,7 @@ Desktop aliases: arrows, Z=A, X=B, A=Y, S=X, Q=L, W=R, C=Select, V=Start, Esc=Me
 
 Stored next to the binary under `data/`:
 
-- `settings.cfg` — theme, Hijri options, scanlines, brightness, fonts
+- `settings.cfg` — theme, Hijri options, scanlines, brightness, font size
 - `journal/YYYY-MM-DD.txt` — daily journal
 - `notes/*.txt` — notes
 - `notes_meta.cfg` — note pin + group metadata

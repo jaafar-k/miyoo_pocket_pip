@@ -171,27 +171,28 @@ static void update(App *app, Uint32 dt) {
 static void draw(App *app) {
     Gfx *g = &app->gfx;
     ui_draw_chrome(g, "POCKETPIP // CALC", app->tab, app->status_clock, app_tab_hints(app->tab));
-    gfx_panel(g, 80, 55, PP_W - 160, 390);
+    int py = UI_CONTENT_Y;
+    gfx_panel(g, 80, py, PP_W - 160, UI_CONTENT_H);
 
     if (S.show_history) {
-        gfx_text(g, 100, 70, "HISTORY", g->colors.accent, 1);
-        if (S.hist_count == 0) gfx_text(g, 100, 110, "No history yet.", g->colors.dim, 1);
+        gfx_text(g, 100, py + 16, "HISTORY", g->colors.accent, 1);
+        if (S.hist_count == 0) gfx_text(g, 100, py + 56, "No history yet.", g->colors.dim, 1);
         for (int i = 0; i < S.hist_count && i < 20; i++) {
-            ui_draw_list_item(g, 100, 100 + i * 14, PP_W - 220, S.history[i], i == S.hist_sel);
+            ui_draw_list_item(g, 100, py + 46 + i * 14, PP_W - 220, S.history[i], i == S.hist_sel);
         }
         return;
     }
 
-    gfx_fill(g, 100, 75, PP_W - 200, 40, g->colors.bg);
-    gfx_rect(g, 100, 75, PP_W - 200, 40, g->colors.border);
+    gfx_fill(g, 100, py + 20, PP_W - 200, 40, g->colors.bg);
+    gfx_rect(g, 100, py + 20, PP_W - 200, 40, g->colors.border);
     int dw = gfx_text_w(g, S.display, 2);
-    gfx_text(g, 100 + (PP_W - 200) - dw - 12, 88, S.display, g->colors.accent, 2);
+    gfx_text(g, 100 + (PP_W - 200) - dw - 12, py + 33, S.display, g->colors.accent, 2);
     if (S.op) {
         char ops[4] = { S.op, 0 };
-        gfx_text(g, 110, 88, ops, g->colors.dim, 2);
+        gfx_text(g, 110, py + 33, ops, g->colors.dim, 2);
     }
 
-    int ox = 140, oy = 140, bw = 80, bh = 40;
+    int ox = 140, oy = py + 85, bw = 80, bh = 40;
     for (int r = 0; r < 5; r++) {
         for (int c = 0; c < 4; c++) {
             int x = ox + c * (bw + 12);

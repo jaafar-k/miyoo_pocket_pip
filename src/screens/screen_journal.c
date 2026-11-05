@@ -1,6 +1,5 @@
 #include "../core/app.h"
 #include "../core/ui.h"
-#include "../core/utf8.h"
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -148,7 +147,7 @@ static void update(App *app, Uint32 dt) {
     if (input_pressed(&app->input, PP_KEY_A)) {
         app->vkb.done = false;
         app->vkb.cancelled = false;
-        vkb_open(&app->vkb, "JOURNAL ENTRY", S.text, sizeof(S.text));
+        vkb_open_body(&app->vkb, "JOURNAL ENTRY", S.text, sizeof(S.text));
         was_vkb = true;
     }
     if (input_pressed(&app->input, PP_KEY_X)) {
@@ -164,18 +163,6 @@ static void update(App *app, Uint32 dt) {
     if (input_repeat(&app->input, PP_KEY_DOWN)) S.scroll = ui_clamp(S.scroll + 1, 0, 500);
 }
 
-static int count_wrap_lines(Gfx *g, const char *text, int cols) {
-    if (!text || !text[0]) return 0;
-    int n = 0;
-    const char *p = text;
-    char line[256];
-    while (*p) {
-        p = utf8_copy_line(p, line, sizeof(line), cols);
-        n++;
-    }
-    return n;
-}
-
 static void draw(App *app) {
     Gfx *g = &app->gfx;
     int lh = gfx_line_h(g);
@@ -183,36 +170,57 @@ static void draw(App *app) {
     snprintf(title, sizeof(title), "POCKETPIP // JOURNAL");
     ui_draw_chrome(g, title, app->tab, app->status_clock, app_tab_hints(app->tab));
 
-    const int px = 24, py = 50, pw = PP_W - 48, ph = 380;
+    const int px = 24, py = UI_CONTENT_Y, pw = PP_W - 48, ph = UI_CONTENT_H;
     gfx_panel(g, px, py, pw, ph);
     int cx = px + 8, cy = py + 8, cw = pw - 16, ch = ph - 16;
 
     int wd = date_weekday(app->focus_date.y, app->focus_date.m, app->focus_date.d);
     char head[96];
-    snprintf(head, sizeof(head), "%s %04d-%02d-%02d%s",
-             date_weekday_name(wd),
-             app->focus_date.y, app->focus_date.m, app->focus_date.d,
-             S.dirty ? " *" : "");
-    gfx_text(g, cx, cy, head, g->colors.accent, 1);
-
-    int head_h = lh;
     if (app->settings.hijri_enabled) {
-        int hy, hm, hd;
-        char hpart[96];
+        /* Greg (+ weekday) left; Arabic day + Hijri right — same row. */
+        snprintf(head, sizeof(head), "%s %04d-%02d-%02d%s",
+                 date_weekday_name(wd),
+                 app->focus_date.y, app->focus_date.m, app->focus_date.d,
+                 S.dirty ? " *" : "");
+        gfx_text(g, cx, cy, head, g->colors.accent, 1);
+
+        int hy, hm, hd, ar = app->settings.hijri_arabic;
+        char hdate[96], hpart[128];
         settings_gregorian_to_hijri(&app->settings, app->focus_date.y, app->focus_date.m, app->focus_date.d,
                                    &hy, &hm, &hd);
-        date_format_hijri(hpart, sizeof(hpart), hy, hm, hd, app->settings.hijri_arabic);
-        /* One step smaller when possible; dim, right-aligned inside the panel. */
-        int saved = g->font_scale;
-        if (g->font_scale > 1) g->font_scale--;
+        date_format_hijri(hdate, sizeof(hdate), hy, hm, hd, ar);
+        snprintf(hpart, sizeof(hpart), "%s %s", date_weekday_name_lang(wd, ar), hdate);
+
+        /* Previous smaller Hijri font size. */
+        int saved = g->font_scale, sen = g->en_px, sar = g->ar_px;
+        int hen = sen > 8 ? sen - 4 : sen;
+        int har = sar > 16 ? sar - 6 : sar;
+        if (hen < 6) hen = 6;
+        if (har < 12) har = 12;
+        gfx_set_fonts(g, 4, hen, har);
         int hlh = gfx_line_h(g);
-        gfx_text_line(g, cx, cy + lh + 2, cw, hpart, g->colors.dim, 1);
-        g->font_scale = saved;
-        head_h = lh + 2 + hlh;
+        int hy_pos = cy + (lh - hlh) / 2;
+        int vw = gfx_text_w(g, hpart, 1);
+        int box_x = cx + cw - vw;
+        if (box_x < cx) box_x = cx;
+        gfx_text_line(g, box_x, hy_pos, cx + cw - box_x, hpart, g->colors.dim, 1);
+        gfx_set_fonts(g, saved, sen, sar);
+    } else {
+        snprintf(head, sizeof(head), "%s %04d-%02d-%02d%s",
+                 date_weekday_name(wd),
+                 app->focus_date.y, app->focus_date.m, app->focus_date.d,
+                 S.dirty ? " *" : "");
+        gfx_text(g, cx, cy, head, g->colors.accent, 1);
     }
 
-    int body_top = cy + head_h + 6;
+    int body_top = cy + lh + 6;
     int body_h = cy + ch - body_top;
+    /* Keep typed text visible above the keyboard overlay. */
+    bool editing = app->vkb.active && !app->vkb.preview && app->vkb.target == S.text;
+    if (editing) {
+        int top = vkb_top(g, &app->vkb);
+        if (top - 4 < body_top + body_h) body_h = top - 4 - body_top;
+    }
     if (body_h < lh) body_h = lh;
 
     if (S.search_mode) {
@@ -233,30 +241,13 @@ static void draw(App *app) {
         return;
     }
 
-    int cols = gfx_text_cols(g, cw - 8, 1);
-    if (cols < 8) cols = 8;
-    if (!S.text[0]) {
+    if (!S.text[0] && !editing) {
         gfx_text(g, cx, body_top + 8, "(empty — press A to write)", g->colors.dim, 1);
         return;
     }
 
-    int nlines = count_wrap_lines(g, S.text, cols);
-    int vis = body_h / lh;
-    if (vis < 1) vis = 1;
-    int max_scroll = nlines > vis ? nlines - vis : 0;
-    S.scroll = ui_clamp(S.scroll, 0, max_scroll);
-
-    gfx_clip_set(g, cx, body_top, cw, body_h);
-    int y = body_top - S.scroll * lh;
-    const char *p = S.text;
-    char line[256];
-    while (*p) {
-        p = utf8_copy_line(p, line, sizeof(line), cols);
-        if (y + lh > body_top && y < body_top + body_h)
-            gfx_text_line(g, cx, y, cw - 4, line, g->colors.text, 1);
-        y += lh;
-    }
-    gfx_clip_clear(g);
+    ui_draw_text_body(g, cx, body_top, cw, body_h, S.text,
+                      editing ? (int)app->vkb.cursor : -1, &S.scroll);
 }
 
 void screen_journal_register(ScreenFns *s) {

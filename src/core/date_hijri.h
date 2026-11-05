@@ -35,5 +35,6 @@ void date_format_hijri_ex(char *buf, size_t n, int hy, int hm, int hd,
 /* "MUH 1446 AH" / "محرم ١٤٤٦ هـ" */
 void date_format_hijri_month_year(char *buf, size_t n, int hy, int hm, int arabic);
 const char *date_weekday_name(int wd);
+const char *date_weekday_name_lang(int wd, int arabic);
 
 #endif

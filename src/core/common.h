@@ -68,10 +68,23 @@ typedef struct {
     int hijri_y, hijri_m, hijri_d; /* manual Hijri date for anchor day */
     int hijri_anchor_y, hijri_anchor_m, hijri_anchor_d; /* Gregorian anchor */
     int hijri_arabic; /* 0=English labels, 1=Arabic months/events */
+    /* Location for Tehran-method prayer times (decimal degrees). */
+    double latitude;
+    double longitude;
     int scanlines;    /* 0/1 */
     int brightness;   /* 50..100 */
-    int font_size;    /* 1=small (default), 2=normal, 3=large */
-    int font_face;    /* 0=CRT, 1=Libron Latin + 29LT Adir Arabic */
+    int font_size;    /* 1=small, 2=normal, 3=large, 4=custom */
+    int font_en_px;   /* Latin cell height in px (used when custom) */
+    int font_ar_px;   /* Arabic/Adir cell height in px (used when custom) */
 } Settings;
+
+/* Preset → px. Small 8/23, Normal 12/30, Large 16/37. */
+static inline void settings_font_preset_px(int font_size, int *en_px, int *ar_px) {
+    int en = 8, ar = 23;
+    if (font_size == 2) { en = 12; ar = 30; }
+    else if (font_size >= 3) { en = 16; ar = 37; }
+    if (en_px) *en_px = en;
+    if (ar_px) *ar_px = ar;
+}
 
 #endif

@@ -51,17 +51,22 @@ bool storage_load_settings(Storage *st, Settings *s) {
     s->hijri_manual = 0;
     s->hijri_y = 1446; s->hijri_m = 1; s->hijri_d = 1;
     s->hijri_anchor_y = 2024; s->hijri_anchor_m = 1; s->hijri_anchor_d = 1;
-    s->hijri_arabic = 0;
+    s->hijri_arabic = 1; /* Arabic months/events by default */
+    /* Default: Tyre, Lebanon */
+    s->latitude = 33.27333;
+    s->longitude = 35.19389;
     s->scanlines = 1;
     s->brightness = 100;
     s->font_size = 1; /* Small */
-    s->font_face = 0; /* CRT */
+    settings_font_preset_px(1, &s->font_en_px, &s->font_ar_px);
     FILE *f = fopen(st->settings_path, "r");
     if (!f) return false;
     char line[128];
     int settings_ver = 1;
+    int got_en = 0, got_ar = 0;
     while (fgets(line, sizeof(line), f)) {
         int v, a, b, c;
+        double dv;
         if (sscanf(line, "settings_ver=%d", &v) == 1) settings_ver = v;
         else if (sscanf(line, "theme=%d", &v) == 1) s->theme = (ThemeId)(v % THEME_COUNT);
         else if (sscanf(line, "hijri_enabled=%d", &v) == 1) s->hijri_enabled = v ? 1 : 0;
@@ -75,6 +80,8 @@ bool storage_load_settings(Storage *st, Settings *s) {
         } else if (sscanf(line, "hijri_anchor=%d-%d-%d", &a, &b, &c) == 3) {
             s->hijri_anchor_y = a; s->hijri_anchor_m = b; s->hijri_anchor_d = c;
         } else if (sscanf(line, "hijri_arabic=%d", &v) == 1) s->hijri_arabic = v ? 1 : 0;
+        else if (sscanf(line, "latitude=%lf", &dv) == 1) s->latitude = dv;
+        else if (sscanf(line, "longitude=%lf", &dv) == 1) s->longitude = dv;
         else if (sscanf(line, "scanlines=%d", &v) == 1) s->scanlines = v ? 1 : 0;
         else if (sscanf(line, "brightness=%d", &v) == 1) {
             if (v < 50) v = 50;
@@ -82,9 +89,14 @@ bool storage_load_settings(Storage *st, Settings *s) {
             s->brightness = v;
         } else if (sscanf(line, "font_size=%d", &v) == 1) {
             s->font_size = v;
-        } else if (sscanf(line, "font_face=%d", &v) == 1) {
-            s->font_face = v ? 1 : 0;
+        } else if (sscanf(line, "font_en_px=%d", &v) == 1) {
+            s->font_en_px = v;
+            got_en = 1;
+        } else if (sscanf(line, "font_ar_px=%d", &v) == 1) {
+            s->font_ar_px = v;
+            got_ar = 1;
         }
+        /* font_face= ignored (Libron removed; CRT + Adir only) */
     }
     fclose(f);
     /* v1: 1=normal 2=large → v2: 1=small 2=normal 3=large */
@@ -93,15 +105,24 @@ bool storage_load_settings(Storage *st, Settings *s) {
         else s->font_size = 1;
     }
     if (s->font_size < 1) s->font_size = 1;
-    if (s->font_size > 3) s->font_size = 3;
-    if (s->font_face != 0 && s->font_face != 1) s->font_face = 0;
+    if (s->font_size > 4) s->font_size = 4;
+    if (s->font_size <= 3 || !got_en || !got_ar)
+        settings_font_preset_px(s->font_size <= 3 ? s->font_size : 1, &s->font_en_px, &s->font_ar_px);
+    if (s->font_en_px < 6) s->font_en_px = 6;
+    if (s->font_en_px > 32) s->font_en_px = 32;
+    if (s->font_ar_px < 12) s->font_ar_px = 12;
+    if (s->font_ar_px > 48) s->font_ar_px = 48;
+    if (s->latitude < -90.0) s->latitude = -90.0;
+    if (s->latitude > 90.0) s->latitude = 90.0;
+    if (s->longitude < -180.0) s->longitude = -180.0;
+    if (s->longitude > 180.0) s->longitude = 180.0;
     return true;
 }
 
 bool storage_save_settings(Storage *st, const Settings *s) {
     FILE *f = fopen(st->settings_path, "w");
     if (!f) return false;
-    fprintf(f, "settings_ver=2\n");
+    fprintf(f, "settings_ver=3\n");
     fprintf(f, "theme=%d\n", (int)s->theme);
     fprintf(f, "hijri_enabled=%d\n", s->hijri_enabled);
     fprintf(f, "hijri_offset=%d\n", s->hijri_offset);
@@ -109,10 +130,13 @@ bool storage_save_settings(Storage *st, const Settings *s) {
     fprintf(f, "hijri_date=%d-%d-%d\n", s->hijri_y, s->hijri_m, s->hijri_d);
     fprintf(f, "hijri_anchor=%d-%d-%d\n", s->hijri_anchor_y, s->hijri_anchor_m, s->hijri_anchor_d);
     fprintf(f, "hijri_arabic=%d\n", s->hijri_arabic ? 1 : 0);
+    fprintf(f, "latitude=%.5f\n", s->latitude);
+    fprintf(f, "longitude=%.5f\n", s->longitude);
     fprintf(f, "scanlines=%d\n", s->scanlines);
     fprintf(f, "brightness=%d\n", s->brightness);
     fprintf(f, "font_size=%d\n", s->font_size);
-    fprintf(f, "font_face=%d\n", s->font_face ? 1 : 0);
+    fprintf(f, "font_en_px=%d\n", s->font_en_px);
+    fprintf(f, "font_ar_px=%d\n", s->font_ar_px);
     fclose(f);
     return true;
 }

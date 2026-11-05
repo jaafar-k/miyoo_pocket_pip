@@ -8,8 +8,10 @@ typedef struct {
     SDL_Surface *screen;
     ThemeColors colors;
     int scanlines;
-    int font_scale; /* 1=small, 2=normal, 3=large */
-    int font_face;  /* 0=CRT 8x8, 1=Libron+Adir */
+    int font_scale; /* 1=small..3=large (preset); 4=custom uses en_px/ar_px */
+    int en_px;      /* Latin CRT cell height in pixels */
+    int ar_px;      /* Arabic Adir cell height in pixels */
+    int latin_bump; /* journal/note body: nudge Latin only */
     SDL_Rect clip;
     int clip_on;
 } Gfx;
@@ -17,11 +19,13 @@ typedef struct {
 bool gfx_init(Gfx *g, const char *title);
 void gfx_shutdown(Gfx *g);
 void gfx_set_theme(Gfx *g, const ThemeColors *c, int scanlines);
-void gfx_set_font_size(Gfx *g, int font_size); /* 1=small, 2=normal, 3=large */
-void gfx_set_font_face(Gfx *g, int font_face); /* 0=CRT, 1=BOOK */
+void gfx_set_font_size(Gfx *g, int font_size); /* preset 1..3 (compat) */
+void gfx_set_fonts(Gfx *g, int font_size, int en_px, int ar_px); /* 4=custom */
 int gfx_scale(const Gfx *g, int relative);     /* glyph advance width in pixels */
 int gfx_line_h(const Gfx *g);                  /* body line height */
 void gfx_glyph_px(const Gfx *g, int relative, int *cw, int *ch);
+/* Adir cell size (custom ar_px, or preset). */
+void gfx_adir_cell_px(const Gfx *g, int *cw, int *ch);
 void gfx_begin(Gfx *g);
 void gfx_end(Gfx *g);
 
@@ -36,7 +40,7 @@ void gfx_panel(Gfx *g, int x, int y, int w, int h);
 void gfx_clip_set(Gfx *g, int x, int y, int w, int h);
 void gfx_clip_clear(Gfx *g);
 
-/* Bitmap font (CRT 8x8 or BOOK 8x16). `scale` is relative (1=body); font_size applies.
+/* CRT 8x8 for Latin; 29LT Adir for Arabic. `scale` is relative (1=body); font_size applies.
  * Text APIs accept UTF-8 (ASCII + Arabic). */
 int gfx_char(Gfx *g, int x, int y, char ch, Uint32 color, int scale);
 int gfx_codepoint(Gfx *g, int x, int y, unsigned cp, Uint32 color, int scale);

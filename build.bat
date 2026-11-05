@@ -38,7 +38,7 @@ if not exist build mkdir build
 if not exist dist\PocketPip\data\journal mkdir dist\PocketPip\data\journal
 if not exist dist\PocketPip\data\notes mkdir dist\PocketPip\data\notes
 
-set SRC=src\main.c src\core\input.c src\core\theme.c src\core\gfx.c src\core\date_hijri.c src\core\hijri_events.c src\core\storage.c src\core\ui.c src\core\utf8.c src\core\arabic.c src\core\audio.c src\core\vkb.c src\core\app.c src\screens\screen_time.c src\screens\screen_cal.c src\screens\screen_journal.c src\screens\screen_notes.c src\screens\screen_calc.c src\screens\screen_system.c
+set SRC=src\main.c src\core\input.c src\core\theme.c src\core\gfx.c src\core\date_hijri.c src\core\hijri_events.c src\core\pray_times.c src\core\storage.c src\core\ui.c src\core\utf8.c src\core\arabic.c src\core\audio.c src\core\vkb.c src\core\app.c src\screens\screen_time.c src\screens\screen_cal.c src\screens\screen_journal.c src\screens\screen_notes.c src\screens\screen_calc.c src\screens\screen_system.c
 
 %CC% -std=c99 -Wall -O2 -Isrc -I"%SDL_DIR%\include" -I"%SDL_DIR%\include\SDL" %SRC% -o build\PocketPip.exe -L"%SDL_DIR%\lib" -mconsole -lSDL -lm -lwinmm -limm32 -lole32 -loleaut32 -lversion -lsetupapi -luser32 -lgdi32
 if errorlevel 1 exit /b 1

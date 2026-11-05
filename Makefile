@@ -7,6 +7,7 @@ SRC := \
 	src/core/gfx.c \
 	src/core/date_hijri.c \
 	src/core/hijri_events.c \
+	src/core/pray_times.c \
 	src/core/storage.c \
 	src/core/ui.c \
 	src/core/utf8.c \

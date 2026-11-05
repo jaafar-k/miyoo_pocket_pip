@@ -1,6 +1,5 @@
 #include "../core/app.h"
 #include "../core/ui.h"
-#include "../core/utf8.h"
 
 typedef enum {
     NM_LIST,
@@ -79,13 +78,72 @@ static int note_matches_filter(const NoteInfo *n) {
     return strcmp(n->group, S.groups[gi]) == 0;
 }
 
-static void filter_label(char *out, size_t n) {
-    if (S.filter_idx == 0) { snprintf(out, n, "ALL"); return; }
-    if (S.filter_idx == 1) { snprintf(out, n, "PINNED"); return; }
-    if (S.filter_idx == S.filter_count - 1) { snprintf(out, n, "UNGROUPED"); return; }
-    int gi = S.filter_idx - 2;
+static void filter_label_at(int idx, char *out, size_t n) {
+    if (idx == 0) { snprintf(out, n, "ALL"); return; }
+    if (idx == 1) { snprintf(out, n, "PINNED"); return; }
+    if (idx == S.filter_count - 1) { snprintf(out, n, "UNGROUPED"); return; }
+    int gi = idx - 2;
     if (gi >= 0 && gi < S.gcount) snprintf(out, n, "%s", S.groups[gi]);
     else snprintf(out, n, "ALL");
+}
+
+/* Horizontal group filter tabs; scrolls so the selected tab stays visible. */
+static int draw_filter_tabs(Gfx *g, int x, int y, int w) {
+    int lh = gfx_line_h(g);
+    int pad = 6, gap = 8;
+    int tab_w[2 + PP_MAX_GROUPS + 1];
+    int total = 0;
+    char lab[PP_MAX_GROUP_NAME];
+
+    if (S.filter_count <= 0) return lh;
+
+    for (int i = 0; i < S.filter_count; i++) {
+        filter_label_at(i, lab, sizeof(lab));
+        tab_w[i] = gfx_text_w(g, lab, 1) + pad * 2;
+        total += tab_w[i] + (i ? gap : 0);
+    }
+
+    int cue_w = gfx_text_w(g, "<", 1) + 4;
+    int need_scroll = total > w;
+    int strip_x = x, strip_w = w;
+    if (need_scroll) {
+        strip_x = x + cue_w;
+        strip_w = w - cue_w * 2;
+        if (strip_w < 40) strip_w = 40;
+    }
+
+    /* Scroll offset: keep selected tab inside the visible strip. */
+    int sel_x = 0;
+    for (int i = 0; i < S.filter_idx; i++) sel_x += tab_w[i] + gap;
+    int scroll = 0;
+    if (total > strip_w) {
+        int sel_r = sel_x + tab_w[S.filter_idx];
+        if (sel_r > strip_w) scroll = sel_r - strip_w;
+        if (sel_x - scroll < 0) scroll = sel_x;
+    }
+
+    gfx_clip_set(g, strip_x, y - 2, strip_w, lh + 4);
+    int tx = strip_x - scroll;
+    for (int i = 0; i < S.filter_count; i++) {
+        filter_label_at(i, lab, sizeof(lab));
+        int tw = tab_w[i];
+        bool on = (i == S.filter_idx);
+        Uint32 col = on ? g->colors.accent : g->colors.dim;
+        if (on) {
+            gfx_fill(g, tx, y - 2, tw, lh + 2, g->colors.bg);
+            gfx_rect(g, tx, y - 2, tw, lh + 2, g->colors.border);
+        }
+        gfx_text(g, tx + pad, y, lab, col, 1);
+        tx += tw + gap;
+    }
+    gfx_clip_clear(g);
+
+    if (need_scroll && scroll > 0)
+        gfx_text(g, x, y, "<", g->colors.accent, 1);
+    if (need_scroll && total - scroll > strip_w)
+        gfx_text(g, x + w - gfx_text_w(g, ">", 1), y, ">", g->colors.accent, 1);
+
+    return lh + 4;
 }
 
 static void rebuild_view(void) {
@@ -266,7 +324,7 @@ static void update(App *app, Uint32 dt) {
             return;
         }
         if (input_pressed(&app->input, PP_KEY_A)) {
-            vkb_open(&app->vkb, "EDIT NOTE", S.body, sizeof(S.body));
+            vkb_open_body(&app->vkb, "EDIT NOTE", S.body, sizeof(S.body));
             S.awaiting_vkb = true;
         }
         if (input_repeat(&app->input, PP_KEY_UP))
@@ -285,12 +343,14 @@ static void update(App *app, Uint32 dt) {
     if (input_pressed(&app->input, PP_KEY_LEFT)) {
         if (S.filter_count > 0) {
             S.filter_idx = (S.filter_idx + S.filter_count - 1) % S.filter_count;
+            S.sel = 0;
             rebuild_view();
         }
     }
     if (input_pressed(&app->input, PP_KEY_RIGHT)) {
         if (S.filter_count > 0) {
             S.filter_idx = (S.filter_idx + 1) % S.filter_count;
+            S.sel = 0;
             rebuild_view();
         }
     }
@@ -331,7 +391,9 @@ static void update(App *app, Uint32 dt) {
 }
 
 static void format_row(const NoteInfo *n, char *out, size_t nout) {
-    if (n->group[0])
+    /* On a specific group tab, skip [group] — the tab already names it. */
+    int on_group_tab = (S.filter_idx >= 2 && S.filter_idx < S.filter_count - 1);
+    if (n->group[0] && !on_group_tab)
         snprintf(out, nout, "%s[%s] %s", n->pinned ? "*" : " ", n->group, n->name);
     else
         snprintf(out, nout, "%s%s", n->pinned ? "*" : " ", n->name);
@@ -341,7 +403,7 @@ static void draw_set_group(App *app) {
     Gfx *g = &app->gfx;
     int lh = gfx_line_h(g);
     NoteInfo *n = sel_note();
-    int cx = 32, cy = 58;
+    int cx = 32, cy = UI_CONTENT_Y + 8;
     gfx_text(g, cx, cy, "ASSIGN GROUP", g->colors.accent, 1);
     if (n) gfx_text(g, cx, cy + lh, n->name, g->colors.dim, 1);
     int list_top = cy + lh * 2 + 4;
@@ -359,23 +421,11 @@ static void draw_set_group(App *app) {
     gfx_text(g, cx, 400, "A:SELECT  B:CANCEL", g->colors.dim, 1);
 }
 
-static int count_body_lines(Gfx *g, const char *text, int cols) {
-    if (!text || !text[0]) return 0;
-    int n = 0;
-    const char *p = text;
-    char line[256];
-    while (*p) {
-        p = utf8_copy_line(p, line, sizeof(line), cols);
-        n++;
-    }
-    return n;
-}
-
 static void draw(App *app) {
     Gfx *g = &app->gfx;
     int lh = gfx_line_h(g);
     ui_draw_chrome(g, "POCKETPIP // NOTES", app->tab, app->status_clock, app_tab_hints(app->tab));
-    const int px = 24, py = 50, pw = PP_W - 48, ph = 380;
+    const int px = 24, py = UI_CONTENT_Y, pw = PP_W - 48, ph = UI_CONTENT_H;
     gfx_panel(g, px, py, pw, ph);
     int cx = px + 8, cy = py + 8, cw = pw - 16, ch = ph - 16;
 
@@ -395,47 +445,36 @@ static void draw(App *app) {
     }
 
     if (S.mode == NM_EDIT) {
+        bool editing = app->vkb.active && !app->vkb.preview && app->vkb.target == S.body;
         char head[140];
         snprintf(head, sizeof(head), "%s%s", S.name_buf, S.dirty ? " *" : "");
         gfx_text(g, cx, cy, head, g->colors.accent, 1);
-        gfx_text(g, cx, cy + lh, "A:EDIT TEXT  B:BACK  UP/DN:SCROLL", g->colors.dim, 1);
-        int body_top = cy + lh * 2 + 6;
+        if (!editing)
+            gfx_text(g, cx, cy + lh, "A:EDIT TEXT  B:BACK  UP/DN:SCROLL", g->colors.dim, 1);
+        int body_top = cy + (editing ? lh : lh * 2) + 6;
         int body_h = cy + ch - body_top;
+        if (editing) {
+            int top = vkb_top(g, &app->vkb);
+            if (top - 4 < body_top + body_h) body_h = top - 4 - body_top;
+        }
         if (body_h < lh) body_h = lh;
-        int cols = gfx_text_cols(g, cw - 8, 1);
-        if (cols < 8) cols = 8;
-        if (!S.body[0]) {
+        if (!S.body[0] && !editing) {
             gfx_text(g, cx, body_top + 8, "(empty)", g->colors.dim, 1);
             return;
         }
-        int nlines = count_body_lines(g, S.body, cols);
-        int vis = body_h / lh;
-        if (vis < 1) vis = 1;
-        int max_scroll = nlines > vis ? nlines - vis : 0;
-        S.edit_scroll = ui_clamp(S.edit_scroll, 0, max_scroll);
-        gfx_clip_set(g, cx, body_top, cw, body_h);
-        int y = body_top - S.edit_scroll * lh;
-        const char *p = S.body;
-        char line[256];
-        while (*p) {
-            p = utf8_copy_line(p, line, sizeof(line), cols);
-            if (y + lh > body_top && y < body_top + body_h)
-                gfx_text_line(g, cx, y, cw - 4, line, g->colors.text, 1);
-            y += lh;
-        }
-        gfx_clip_clear(g);
+        ui_draw_text_body(g, cx, body_top, cw, body_h, S.body,
+                          editing ? (int)app->vkb.cursor : -1, &S.edit_scroll);
         return;
     }
 
-    char flab[40], info[96];
-    filter_label(flab, sizeof(flab));
-    snprintf(info, sizeof(info), "%d/%d  GRP:%s%s%s",
-             S.vcount, S.count, flab,
+    int tabs_h = draw_filter_tabs(g, cx, cy, cw);
+    char info[96];
+    snprintf(info, sizeof(info), "%d/%d%s%s",
+             S.vcount, S.count,
              S.query[0] ? "  Q:" : "", S.query[0] ? S.query : "");
-    gfx_text(g, cx, cy, info, g->colors.accent, 1);
-    gfx_text(g, cx, cy + lh, "L2:PIN  R2:GROUP  L/R:FILTER", g->colors.dim, 1);
+    gfx_text(g, cx, cy + tabs_h + 2, info, g->colors.dim, 1);
 
-    int list_top = cy + lh * 2 + 6;
+    int list_top = cy + tabs_h + lh + 6;
     int list_h = cy + ch - list_top;
     if (list_h < lh) list_h = lh;
 

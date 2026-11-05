@@ -25,6 +25,9 @@ static const char *HMONTHS_AR[] = {
     "ذو الحجة"
 };
 static const char *WDAYS[] = { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" };
+static const char *WDAYS_AR[] = {
+    "الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"
+};
 
 bool date_valid_gregorian(int y, int m, int d) {
     if (y < 1 || m < 1 || m > 12 || d < 1) return false;
@@ -278,6 +281,10 @@ void date_format_hijri_month_year(char *buf, size_t n, int hy, int hm, int arabi
 }
 
 const char *date_weekday_name(int wd) {
+    return date_weekday_name_lang(wd, 0);
+}
+
+const char *date_weekday_name_lang(int wd, int arabic) {
     if (wd < 0 || wd > 6) return "???";
-    return WDAYS[wd];
+    return arabic ? WDAYS_AR[wd] : WDAYS[wd];
 }

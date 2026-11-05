@@ -1,6 +1,7 @@
 #include "../core/app.h"
 #include "../core/ui.h"
 #include "../core/hijri_events.h"
+#include "../core/pray_times.h"
 
 static struct {
     int view_y, view_m; /* Gregorian month being viewed (or Hijri when hijri_view) */
@@ -174,30 +175,48 @@ static void draw(App *app) {
         S.hijri_view = false;
         sync_sel_to_focus(app);
     }
-    char title[64];
-    snprintf(title, sizeof(title), "POCKETPIP // CALENDAR/%s", S.hijri_view ? "HIJRI" : "GREG");
-    ui_draw_chrome(g, title, app->tab, app->status_clock,
+    ui_draw_chrome(g, "POCKETPIP // Calendar with estimated prayer times", app->tab, app->status_clock,
                    app->settings.hijri_enabled
                        ? "L2/R2:MONTH  Y:G/H  X:JUMP  A:JOURNAL"
                        : "L2/R2:MONTH  X:JUMP  A:JOURNAL");
 
-    gfx_panel(g, 24, 50, PP_W - 48, 380);
+    int panel_x = 24, panel_y = UI_CONTENT_Y, panel_w = PP_W - 48, panel_h = UI_CONTENT_H;
+    gfx_panel(g, panel_x, panel_y, panel_w, panel_h);
     int ar = app->settings.hijri_arabic;
+    int lh = gfx_line_h(g);
     char header[96];
     if (S.hijri_view) {
         date_format_hijri_month_year(header, sizeof(header), S.view_y, S.view_m, ar);
     } else {
         snprintf(header, sizeof(header), "%s %04d", date_month_name(S.view_m), S.view_y);
     }
-    gfx_text_centered(g, PP_W / 2, 64, header, g->colors.accent, 2);
+    int hy_sel = 0, hm_sel = 0, hd_sel = 0;
+    if (app->settings.hijri_enabled)
+        cell_hijri_ymd(app, S.sel_d, &hy_sel, &hm_sel, &hd_sel);
+
+    int title_y = panel_y + 8;
+    gfx_text_centered(g, PP_W / 2, title_y, header, g->colors.accent, 2);
+    int title_cw, title_ch;
+    gfx_glyph_px(g, 2, &title_cw, &title_ch);
+    int below_title = title_y + title_ch + 4;
+
+    /* Selected day's Hijri date sits under month/year, above the grid (no offset tag). */
+    if (app->settings.hijri_enabled) {
+        char hdate[96];
+        date_format_hijri(hdate, sizeof(hdate), hy_sel, hm_sel, hd_sel, ar);
+        gfx_text_centered(g, PP_W / 2, below_title, hdate, g->colors.accent, 1);
+        below_title += lh + 26; /* room under Hijri before weekday row */
+    } else {
+        below_title += 8;
+    }
 
     const char *wd[] = { "S", "M", "T", "W", "T", "F", "S" };
     int cell_w, cell_h;
     gfx_glyph_px(g, 1, &cell_w, &cell_h);
-    int ox = 60, oy = 104, cw = 70;
-    int rh = cell_h + 12; /* day digits + event-dot gap */
-    if (rh < 28) rh = 28;
-    int grid_y = oy + 24; /* gap under weekday labels */
+    int ox = 60, oy = below_title, cw = 70;
+    int rh = cell_h + 16; /* day digits + event-dot breathing room */
+    if (rh < 32) rh = 32;
+    int grid_y = oy + 20; /* gap under weekday labels */
     for (int i = 0; i < 7; i++) {
         gfx_text_centered(g, ox + i * cw + cw / 2, oy, wd[i], g->colors.dim, 1);
     }
@@ -205,10 +224,12 @@ static void draw(App *app) {
     int start = first_weekday(app);
     int dim = days_in_view(app);
     DateYMD today = date_today();
+    int last_row = 0;
     for (int d = 1; d <= dim; d++) {
         int idx = start + d - 1;
         int row = idx / 7;
         int col = idx % 7;
+        if (row > last_row) last_row = row;
         int x = ox + col * cw;
         int y = grid_y + row * rh;
         char num[8];
@@ -228,10 +249,10 @@ static void draw(App *app) {
             cell_hijri_md(app, d, &ehm, &ehd);
             has_ev = hijri_day_has_event(ehm, ehd);
         }
-        int box_h = cell_h + 8;
+        int box_h = cell_h + 12;
         if (sel) {
-            gfx_fill(g, x + 8, y - 2, cw - 16, box_h, g->colors.bg);
-            gfx_rect(g, x + 8, y - 2, cw - 16, box_h, g->colors.accent);
+            gfx_fill(g, x + 8, y - 3, cw - 16, box_h, g->colors.bg);
+            gfx_rect(g, x + 8, y - 3, cw - 16, box_h, g->colors.accent);
         }
         Uint32 colc = sel ? g->colors.accent : (is_today ? g->colors.border : g->colors.text);
         gfx_text_centered(g, x + cw / 2, y, num, colc, 1);
@@ -239,30 +260,49 @@ static void draw(App *app) {
             gfx_fill(g, x + cw / 2 - 2, y + cell_h + 1, 4, 3, g->colors.accent);
     }
 
-    /* Leave room above events for Adir descenders (ي / ى) */
-    int ey = 330;
-    if (app->settings.hijri_enabled) {
-        int shy, shm, shd;
-        cell_hijri_ymd(app, S.sel_d, &shy, &shm, &shd);
-        char hdate[96];
-        date_format_hijri_ex(hdate, sizeof(hdate), shy, shm, shd, ar,
-                             !app->settings.hijri_manual, app->settings.hijri_offset);
-        gfx_text_centered(g, PP_W / 2, ey, hdate, g->colors.accent, 1);
+    /* Footer under grid: prayer times → events.
+     * Tweaks (pixels):
+     *   gap_grid        — space between last calendar row and prayer headers
+     *   gap_pray_events — space between prayer values and first event line
+     */
+    {
+        const int gap_pray_events = 12;
 
-        const HijriEvent *evs[4];
-        int nev = hijri_events_for_day(shm, shd, evs, 4);
-        int evy = ey + 24;
-        if (nev == 0) {
-            gfx_text_centered(g, PP_W / 2, evy, hijri_events_none_label(ar), g->colors.dim, 1);
-        } else {
-            for (int i = 0; i < nev && i < 2; i++) {
-                char line[128];
-                snprintf(line, sizeof(line), "[%s] %s",
-                         hijri_event_kind_tag(evs[i]->kind, ar),
-                         hijri_event_name(evs[i], ar));
-                gfx_text_centered(g, PP_W / 2, evy + i * 14, line, g->colors.text, 1);
+        int grid_bottom = grid_y + (last_row + 1) * rh;
+        int y = grid_bottom;
+
+        int gy, gm, gd;
+        if (S.hijri_view)
+            settings_hijri_to_gregorian(&app->settings, S.view_y, S.view_m, S.sel_d, &gy, &gm, &gd);
+        else {
+            gy = S.view_y; gm = S.view_m; gd = S.sel_d;
+        }
+
+        gfx_clip_set(g, panel_x + 4, panel_y + 4, panel_w - 8, panel_h - 8);
+
+        PrayTimes pt;
+        double tz = pray_tz_offset_hours(gy, gm, gd);
+        if (pray_times_compute(&pt, gy, gm, gd,
+                               app->settings.latitude, app->settings.longitude, tz)) {
+            int ph = pray_draw_block(g, panel_x + 10, y, panel_w - 20, &pt, ar);
+            y += ph + gap_pray_events;
+        }
+
+        if (app->settings.hijri_enabled) {
+            lh = gfx_line_h(g);
+            const HijriEvent *evs[4];
+            int nev = hijri_events_for_day(hm_sel, hd_sel, evs, 4);
+            if (nev == 0) {
+                gfx_text_centered(g, PP_W / 2, y, hijri_events_none_label(ar), g->colors.dim, 1);
+            } else {
+                for (int i = 0; i < nev && i < 2; i++) {
+                    char line[160];
+                    hijri_format_event_line(line, sizeof(line), evs[i], ar);
+                    gfx_text_centered(g, PP_W / 2, y + i * (lh + 2), line, g->colors.text, 1);
+                }
             }
         }
+        gfx_clip_clear(g);
     }
 
     if (S.jump_mode) {

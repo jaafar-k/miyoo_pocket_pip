@@ -24,5 +24,7 @@ bool hijri_day_has_event(int month, int day);
 const char *hijri_event_kind_tag(HijriEventKind k, int arabic);
 const char *hijri_event_name(const HijriEvent *ev, int arabic);
 const char *hijri_events_none_label(int arabic);
+/* "[tag] name" — Arabic mode rewrites digits/punct to Adir-mapped Unicode. */
+void hijri_format_event_line(char *buf, size_t n, const HijriEvent *ev, int arabic);
 
 #endif

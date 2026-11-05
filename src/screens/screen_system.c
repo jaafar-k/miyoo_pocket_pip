@@ -5,19 +5,37 @@ typedef enum {
     SYS_THEME = 0,
     SYS_BRIGHT,
     SYS_FONT,
-    SYS_FONT_FACE,
+    SYS_FONT_EN,
+    SYS_FONT_AR,
     SYS_SCAN,
     SYS_HIJRI_ENABLE,
     SYS_HIJRI_LANG,
     SYS_HIJRI_MODE,
     SYS_HIJRI_OFFSET,
     SYS_HIJRI_DATE,
+    SYS_LAT,
+    SYS_LON,
     SYS_BATTERY,
     SYS_STORAGE,
     SYS_CONTROLS,
     SYS_ABOUT,
     SYS_COUNT
 } SysItem;
+
+static int font_custom(const App *app) { return app->settings.font_size >= 4; }
+
+static void sync_font_px(App *app) {
+    if (app->settings.font_size <= 3)
+        settings_font_preset_px(app->settings.font_size,
+                                &app->settings.font_en_px, &app->settings.font_ar_px);
+}
+
+/* Clamp and nudge lat/lon; fine=0.01°, coarse=0.1°. */
+static void nudge_coord(double *v, double dir, double step, double lo, double hi) {
+    *v += dir * step;
+    if (*v < lo) *v = lo;
+    if (*v > hi) *v = hi;
+}
 
 static struct {
     int sel;
@@ -102,11 +120,18 @@ static void update(App *app, Uint32 dt) {
             app_apply_theme(app);
             break;
         case SYS_FONT:
-            app->settings.font_size = ui_clamp(app->settings.font_size + dir, 1, 3);
+            app->settings.font_size = ui_clamp(app->settings.font_size + dir, 1, 4);
+            sync_font_px(app);
             app_apply_theme(app);
             break;
-        case SYS_FONT_FACE:
-            app->settings.font_face = app->settings.font_face ? 0 : 1;
+        case SYS_FONT_EN:
+            if (!font_custom(app)) break;
+            app->settings.font_en_px = ui_clamp(app->settings.font_en_px + dir, 6, 32);
+            app_apply_theme(app);
+            break;
+        case SYS_FONT_AR:
+            if (!font_custom(app)) break;
+            app->settings.font_ar_px = ui_clamp(app->settings.font_ar_px + dir, 12, 48);
             app_apply_theme(app);
             break;
         case SYS_SCAN:
@@ -129,6 +154,16 @@ static void update(App *app, Uint32 dt) {
             if (hijri_on(app) && !app->settings.hijri_manual)
                 app->settings.hijri_offset = ui_clamp(app->settings.hijri_offset + dir, -3, 3);
             break;
+        case SYS_LAT: {
+            double step = input_down(&app->input, PP_KEY_SELECT) ? 0.01 : 0.1;
+            nudge_coord(&app->settings.latitude, dir, step, -90.0, 90.0);
+            break;
+        }
+        case SYS_LON: {
+            double step = input_down(&app->input, PP_KEY_SELECT) ? 0.01 : 0.1;
+            nudge_coord(&app->settings.longitude, dir, step, -180.0, 180.0);
+            break;
+        }
         default: break;
         }
         app_save_settings(app);
@@ -142,12 +177,8 @@ static void update(App *app, Uint32 dt) {
             app_save_settings(app);
         }
         if (S.sel == SYS_FONT) {
-            app->settings.font_size = app->settings.font_size % 3 + 1;
-            app_apply_theme(app);
-            app_save_settings(app);
-        }
-        if (S.sel == SYS_FONT_FACE) {
-            app->settings.font_face = app->settings.font_face ? 0 : 1;
+            app->settings.font_size = app->settings.font_size % 4 + 1;
+            sync_font_px(app);
             app_apply_theme(app);
             app_save_settings(app);
         }
@@ -196,7 +227,7 @@ static void draw(App *app) {
     int lh = gfx_line_h(g);
     int gap = lh + 4;
     ui_draw_chrome(g, "POCKETPIP // SYSTEM", app->tab, app->status_clock, app_tab_hints(app->tab));
-    const int px = 24, py = 54, pw = PP_W - 48, ph = 380;
+    const int px = 24, py = UI_CONTENT_Y, pw = PP_W - 48, ph = UI_CONTENT_H;
     gfx_panel(g, px, py, pw, ph);
     int cx = px + 8, cy = py + 8, cw = pw - 16, ch = ph - 16;
 
@@ -217,6 +248,7 @@ static void draw(App *app) {
             "VKB           A:key X:space Y:del L2:shift",
             "VKB           L1/R1:cursor  edges wrap",
             "L2 / R2       Cal month / Notes pin+group",
+            "SELECT+L/R    Fine-tune lat/lon (0.01)",
             "MENU          Quit PocketPip",
             "",
             "DESKTOP KEYS: Z/X/A/S/Q/W/C/V arrows"
@@ -241,16 +273,26 @@ static void draw(App *app) {
     long free_mb = -1, total_mb = -1;
     storage_free_mb(app->storage.data, &free_mb, &total_mb);
 
-    char theme_v[32], bright_v[32], font_v[16], face_v[16], scan_v[16];
-    char en_v[8], lang_v[12], mode_v[16], offset_v[24], date_v[64], bat_v[32], stor_v[48];
+    char theme_v[32], bright_v[32], font_v[16], font_en_v[16], font_ar_v[16], scan_v[16];
+    char en_v[8], lang_v[12], mode_v[16], offset_v[24], date_v[64];
+    char lat_v[24], lon_v[24], bat_v[32], stor_v[48];
     int ar = app->settings.hijri_arabic;
+    int fen = app->settings.font_en_px, far = app->settings.font_ar_px;
+    if (app->settings.font_size <= 3)
+        settings_font_preset_px(app->settings.font_size, &fen, &far);
     snprintf(theme_v, sizeof(theme_v), "%s", theme_name(app->settings.theme));
     snprintf(bright_v, sizeof(bright_v), "%d%%", app->settings.brightness);
-    snprintf(font_v, sizeof(font_v), "%s",
-             app->settings.font_size >= 3 ? "LARGE" :
-             (app->settings.font_size == 2 ? "NORMAL" : "SMALL"));
-    snprintf(face_v, sizeof(face_v), "%s",
-             app->settings.font_face ? "LIBRON" : "CRT");
+    if (app->settings.font_size >= 4) snprintf(font_v, sizeof(font_v), "CUSTOM");
+    else if (app->settings.font_size == 3) snprintf(font_v, sizeof(font_v), "LARGE");
+    else if (app->settings.font_size == 2) snprintf(font_v, sizeof(font_v), "NORMAL");
+    else snprintf(font_v, sizeof(font_v), "SMALL");
+    if (font_custom(app)) {
+        snprintf(font_en_v, sizeof(font_en_v), "%d px", fen);
+        snprintf(font_ar_v, sizeof(font_ar_v), "%d px", far);
+    } else {
+        snprintf(font_en_v, sizeof(font_en_v), "%d (auto)", fen);
+        snprintf(font_ar_v, sizeof(font_ar_v), "%d (auto)", far);
+    }
     snprintf(scan_v, sizeof(scan_v), "%s", app->settings.scanlines ? "ON" : "OFF");
     snprintf(en_v, sizeof(en_v), "%s", hijri_on(app) ? "ON" : "OFF");
     if (!hijri_on(app)) {
@@ -268,26 +310,30 @@ static void draw(App *app) {
         else snprintf(offset_v, sizeof(offset_v), "%+d day", app->settings.hijri_offset);
         date_format_hijri(date_v, sizeof(date_v), thy, thm, thd, ar);
     }
+    snprintf(lat_v, sizeof(lat_v), "%+.2f", app->settings.latitude);
+    snprintf(lon_v, sizeof(lon_v), "%+.2f", app->settings.longitude);
     if (bat < 0) snprintf(bat_v, sizeof(bat_v), "N/A");
     else snprintf(bat_v, sizeof(bat_v), "%d%%%s", bat, charging ? " CHG" : "");
     if (free_mb < 0) snprintf(stor_v, sizeof(stor_v), "N/A");
     else snprintf(stor_v, sizeof(stor_v), "%ld / %ld MB free", free_mb, total_mb);
 
     const char *labels[SYS_COUNT] = {
-        "THEME", "BRIGHTNESS", "FONT SIZE", "FONT FACE", "SCANLINES",
+        "THEME", "BRIGHTNESS", "FONT SIZE", "ENGLISH PX", "ARABIC PX", "SCANLINES",
         "ENABLED", "LANGUAGE", "MODE", "OFFSET", "DATE",
+        "LATITUDE", "LONGITUDE",
         "BATTERY", "STORAGE", "CONTROLS", "ABOUT"
     };
     const char *values[SYS_COUNT] = {
-        theme_v, bright_v, font_v, face_v, scan_v,
+        theme_v, bright_v, font_v, font_en_v, font_ar_v, scan_v,
         en_v, lang_v, mode_v, offset_v, date_v,
+        lat_v, lon_v,
         bat_v, stor_v, "VIEW", "v1.0"
     };
 
     /* Layout with category headers; map item -> content y (pre-scroll) */
     int y = 0;
     int item_y[SYS_COUNT];
-    int sec_y[3];
+    int sec_y[4];
 
     sec_y[0] = y;
     y += gap + 4;
@@ -304,6 +350,13 @@ static void draw(App *app) {
     }
     y += 6;
     sec_y[2] = y;
+    y += gap + 4;
+    for (int i = SYS_LAT; i <= SYS_LON; i++) {
+        item_y[i] = y;
+        y += gap;
+    }
+    y += 6;
+    sec_y[3] = y;
     y += gap + 4;
     for (int i = SYS_BATTERY; i <= SYS_ABOUT; i++) {
         item_y[i] = y;
@@ -322,10 +375,12 @@ static void draw(App *app) {
     gfx_clip_set(g, cx, cy, cw, ch);
     draw_section(g, cx, cy + sec_y[0] - S.scroll, "-- DISPLAY --");
     draw_section(g, cx, cy + sec_y[1] - S.scroll, "-- HIJRI --");
-    draw_section(g, cx, cy + sec_y[2] - S.scroll, "-- DEVICE --");
+    draw_section(g, cx, cy + sec_y[2] - S.scroll, "-- LOCATION --");
+    draw_section(g, cx, cy + sec_y[3] - S.scroll, "-- DEVICE --");
 
     for (int i = 0; i < SYS_COUNT; i++) {
-        bool dim = (!hijri_on(app) && i >= SYS_HIJRI_LANG && i <= SYS_HIJRI_DATE);
+        bool dim = (!hijri_on(app) && i >= SYS_HIJRI_LANG && i <= SYS_HIJRI_DATE)
+                || (!font_custom(app) && (i == SYS_FONT_EN || i == SYS_FONT_AR));
         Uint32 save_text = g->colors.text;
         Uint32 save_dim = g->colors.dim;
         if (dim) {
