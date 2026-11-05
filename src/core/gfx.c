@@ -134,6 +134,7 @@ bool gfx_init(Gfx *g, const char *title) {
     g->ar_px = 23;
     g->latin_bump = 0;
     g->scanlines = 1;
+    g->vignette = 1;
     return true;
 }
 
@@ -142,9 +143,10 @@ void gfx_shutdown(Gfx *g) {
     SDL_Quit();
 }
 
-void gfx_set_theme(Gfx *g, const ThemeColors *c, int scanlines) {
+void gfx_set_theme(Gfx *g, const ThemeColors *c, int scanlines, int vignette) {
     g->colors = *c;
     g->scanlines = scanlines;
+    g->vignette = vignette ? 1 : 0;
 }
 
 static int clamp_en_px(int px) {
@@ -290,8 +292,66 @@ static void surface_rotate180_inplace(SDL_Surface *s) {
 }
 #endif
 
+/* Darken one pixel toward black by mul/255 (FLOOR..255). */
+static void vignette_pixel(Gfx *g, Uint8 *row, int x, int bpp, int mul) {
+    if (mul >= 255) return;
+    if (bpp == 2) {
+        Uint16 *p = (Uint16 *)(row + x * 2);
+        Uint8 r, gv, b;
+        SDL_GetRGB(*p, g->screen->format, &r, &gv, &b);
+        *p = (Uint16)SDL_MapRGB(g->screen->format,
+                                (Uint8)(r * mul / 255),
+                                (Uint8)(gv * mul / 255),
+                                (Uint8)(b * mul / 255));
+    } else if (bpp == 4) {
+        Uint32 *p = (Uint32 *)(row + x * 4);
+        Uint8 r, gv, b;
+        SDL_GetRGB(*p, g->screen->format, &r, &gv, &b);
+        *p = SDL_MapRGB(g->screen->format,
+                       (Uint8)(r * mul / 255),
+                       (Uint8)(gv * mul / 255),
+                       (Uint8)(b * mul / 255));
+    }
+}
+
+/* Darken border/corners toward black — panel feels recessed in a chassis. */
+static void apply_vignette(Gfx *g) {
+    enum { R = 40, FLOOR = 55 }; /* falloff radius; min brightness at outer edge */
+    const int bpp = g->screen->format->BytesPerPixel;
+    const int pitch = g->screen->pitch;
+    Uint8 *base = (Uint8 *)g->screen->pixels;
+    const int rr = R * R;
+
+    for (int y = 0; y < PP_H; y++) {
+        int ny = y < PP_H - 1 - y ? y : PP_H - 1 - y;
+        int fy = ny >= R ? R : ny;
+        Uint8 *row = base + y * pitch;
+        if (ny >= R) {
+            /* Center rows: only left/right strips. */
+            for (int pass = 0; pass < 2; pass++) {
+                int x0 = pass == 0 ? 0 : PP_W - R;
+                int x1 = pass == 0 ? R : PP_W;
+                for (int x = x0; x < x1; x++) {
+                    int nx = x < PP_W - 1 - x ? x : PP_W - 1 - x;
+                    int mul = FLOOR + (nx * fy * (255 - FLOOR)) / rr;
+                    vignette_pixel(g, row, x, bpp, mul);
+                }
+            }
+        } else {
+            /* Top/bottom bands: full width (corners get stronger product falloff). */
+            for (int x = 0; x < PP_W; x++) {
+                int nx = x < PP_W - 1 - x ? x : PP_W - 1 - x;
+                int fx = nx >= R ? R : nx;
+                int mul = FLOOR + (fx * fy * (255 - FLOOR)) / rr;
+                vignette_pixel(g, row, x, bpp, mul);
+            }
+        }
+    }
+}
+
 void gfx_end(Gfx *g) {
     gfx_clip_clear(g);
+    if (g->vignette) apply_vignette(g);
     /* Darken every other row in-place so glyphs stay readable */
     if (g->scanlines) {
         int bpp = g->screen->format->BytesPerPixel;
@@ -454,6 +514,15 @@ static int adir_bake_cell(int bake) {
     if (bake < 0) bake = 0;
     if (bake >= ADIR_SIZES) bake = ADIR_SIZES - 1;
     return ADIR_BASELINE[bake] + 8;
+}
+
+int gfx_adir_px_below(int ar_px) {
+    int best = adir_bake_cell(0); /* floor if nothing is strictly below */
+    for (int i = 0; i < ADIR_SIZES; i++) {
+        int cell = adir_bake_cell(i);
+        if (cell < ar_px) best = cell;
+    }
+    return best;
 }
 
 /* Pick largest bake that fits under target cell (then scale up). */

@@ -28,6 +28,7 @@
 #define PP_W 640
 #define PP_H 480
 #define PP_FPS 30
+#define PP_APP_VERSION "1.0"
 #define PP_MAX_PATH 512
 #define PP_MAX_LINE 1024
 #define PP_MAX_TEXT 8192
@@ -53,6 +54,10 @@ typedef enum {
     THEME_GREEN = 0,
     THEME_AMBER,
     THEME_BLUE,
+    THEME_PHOSPHOR_WHITE, /* CRT P4 white phosphor */
+    THEME_PHOSPHOR_ICE,   /* CRT blue-white ice phosphor */
+    THEME_HIGH_CONTRAST,  /* stark black / bright FG */
+    THEME_MONO,           /* pure greyscale monochrome */
     THEME_COUNT
 } ThemeId;
 
@@ -72,6 +77,7 @@ typedef struct {
     double latitude;
     double longitude;
     int scanlines;    /* 0/1 */
+    int vignette;     /* 0/1 — darker edges/corners (chassis inset) */
     int brightness;   /* 50..100 */
     int font_size;    /* 1=small, 2=normal, 3=large, 4=custom */
     int font_en_px;   /* Latin cell height in px (used when custom) */

@@ -7,6 +7,7 @@ SRC := \
 	src/core/gfx.c \
 	src/core/date_hijri.c \
 	src/core/hijri_events.c \
+	src/core/hadith_quotes.c \
 	src/core/pray_times.c \
 	src/core/storage.c \
 	src/core/ui.c \
@@ -14,6 +15,7 @@ SRC := \
 	src/core/arabic.c \
 	src/core/audio.c \
 	src/core/vkb.c \
+	src/core/timekeep.c \
 	src/core/app.c \
 	src/screens/screen_time.c \
 	src/screens/screen_cal.c \

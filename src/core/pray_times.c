@@ -145,12 +145,12 @@ void pray_format_hm(char *buf, size_t n, int minutes, int arabic) {
     int m = minutes % 60;
     int h12 = h24 % 12;
     if (h12 == 0) h12 = 12;
-    int pm = h24 >= 12;
+    /* No AM/PM — prayer context makes period obvious. */
     if (!arabic) {
-        snprintf(buf, n, "%d:%02d %s", h12, m, pm ? "PM" : "AM");
+        snprintf(buf, n, "%d:%02d", h12, m);
         return;
     }
-    /* Arabic-Indic digits + Adir colon + ص/م */
+    /* Arabic-Indic digits + Adir colon (no ص/م — avoids RTL hour/min swap). */
     size_t pos = 0;
     char tmp[16];
     int w = date_put_ar_digits(tmp, sizeof(tmp), h12, 1);
@@ -165,10 +165,6 @@ void pray_format_hm(char *buf, size_t n, int minutes, int arabic) {
         memcpy(buf + pos, tmp, (size_t)w);
         pos += (size_t)w;
     }
-    if (pos + 1 < n) buf[pos++] = ' ';
-    /* ص = U+0635, م = U+0645 — Adir letters */
-    w = utf8_put(buf + pos, n > pos ? n - pos : 0, pm ? 0x0645u : 0x0635u);
-    if (w > 0) pos += (size_t)w;
     if (pos < n) buf[pos] = 0;
     else if (n) buf[n - 1] = 0;
 }

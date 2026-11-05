@@ -177,6 +177,42 @@ static bool is_rtl_cp(unsigned cp) {
     return base != 0 && arabic_is_letter(base);
 }
 
+/* Neutrals that should ride with the RTL paragraph (not split as LTR runs). */
+static bool is_rtl_neutral(unsigned cp) {
+    switch (cp) {
+    case '(': case ')':
+    case '[': case ']':
+    case '<': case '>':
+    case ':':
+    case 0xFF08: case 0xFF09: /* fullwidth ( ) */
+    case 0xFF3B: case 0xFF3D: /* fullwidth [ ] */
+    case 0xFF1C: case 0xFF1E: /* fullwidth < > */
+    case 0xFF1A:              /* fullwidth : */
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* Mirror paired punct after RTL run reversal (glyphs don't auto-flip). */
+static unsigned mirror_pair(unsigned cp) {
+    switch (cp) {
+    case '(': return ')';
+    case ')': return '(';
+    case '[': return ']';
+    case ']': return '[';
+    case '<': return '>';
+    case '>': return '<';
+    case 0xFF08: return 0xFF09;
+    case 0xFF09: return 0xFF08;
+    case 0xFF3B: return 0xFF3D;
+    case 0xFF3D: return 0xFF3B;
+    case 0xFF1C: return 0xFF1E;
+    case 0xFF1E: return 0xFF1C;
+    default: return cp;
+    }
+}
+
 int arabic_join_form(unsigned cp) {
     if (cp == 0x0640) return 3; /* tatweel acts medial */
     if (cp >= 0xFEF5 && cp <= 0xFEFC) return (cp & 1) ? 1 : 0; /* lam-alef iso/fina */
@@ -223,15 +259,15 @@ int arabic_prepare_draw(const char *utf8, unsigned *out, int out_cap) {
 
     /* RTL paragraph: segment runs, emit in reverse run order.
      * RTL runs are reversed for left-to-right blitting (first logical on the right).
-     * Spaces take paragraph direction so "٢٣ شهر" keeps a gap between day and month. */
+     * Spaces/parens take paragraph direction so "（ع）" and "٢٣ شهر" stay intact. */
     typedef struct { int start, len; int rtl; } Run;
     Run runs[256];
     int rc = 0;
     for (int i = 0; i < sn && rc < 256; ) {
-        int rtl = is_rtl_cp(shaped[i]) || shaped[i] == ' ';
+        int rtl = is_rtl_cp(shaped[i]) || shaped[i] == ' ' || is_rtl_neutral(shaped[i]);
         int j = i + 1;
         while (j < sn) {
-            int r = is_rtl_cp(shaped[j]) || shaped[j] == ' ';
+            int r = is_rtl_cp(shaped[j]) || shaped[j] == ' ' || is_rtl_neutral(shaped[j]);
             if (r != rtl) break;
             j++;
         }
@@ -248,7 +284,7 @@ int arabic_prepare_draw(const char *utf8, unsigned *out, int out_cap) {
         int b = a + runs[r].len;
         if (runs[r].rtl) {
             for (int k = b - 1; k >= a && o < out_cap; k--)
-                out[o++] = shaped[k];
+                out[o++] = mirror_pair(shaped[k]); /* （ع） stays bowl-correct after reverse */
         } else {
             for (int k = a; k < b && o < out_cap; k++)
                 out[o++] = shaped[k];

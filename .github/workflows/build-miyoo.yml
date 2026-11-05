@@ -37,7 +37,8 @@ jobs:
             src/core/input.c src/core/theme.c src/core/gfx.c \
             src/core/date_hijri.c src/core/hijri_events.c \
             src/core/storage.c src/core/ui.c src/core/utf8.c \
-            src/core/arabic.c src/core/audio.c src/core/vkb.c src/core/app.c \
+            src/core/hadith_quotes.c src/core/pray_times.c \
+            src/core/arabic.c src/core/audio.c src/core/vkb.c src/core/timekeep.c src/core/app.c \
             src/screens/screen_time.c src/screens/screen_cal.c \
             src/screens/screen_journal.c src/screens/screen_notes.c \
             src/screens/screen_calc.c src/screens/screen_system.c \

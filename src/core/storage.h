@@ -43,4 +43,16 @@ bool storage_rename_file(const char *from, const char *to);
 bool storage_battery(int *percent, bool *charging);
 bool storage_free_mb(const char *path, long *free_mb, long *total_mb);
 
+/* One-shot copy of data/ → backup/YYYYMMDD/ under the app root (Onion-safe). */
+typedef struct {
+    int ok;
+    int files;
+    int dirs;
+    int errors;
+    char dest[PP_MAX_PATH]; /* absolute path of snapshot folder */
+    char stamp[32];         /* YYYYMMDD or YYYYMMDD_HHMMSS */
+} StorageBackupResult;
+
+bool storage_backup_data(Storage *st, StorageBackupResult *out);
+
 #endif

@@ -56,6 +56,7 @@ bool storage_load_settings(Storage *st, Settings *s) {
     s->latitude = 33.27333;
     s->longitude = 35.19389;
     s->scanlines = 1;
+    s->vignette = 1;
     s->brightness = 100;
     s->font_size = 1; /* Small */
     settings_font_preset_px(1, &s->font_en_px, &s->font_ar_px);
@@ -83,6 +84,7 @@ bool storage_load_settings(Storage *st, Settings *s) {
         else if (sscanf(line, "latitude=%lf", &dv) == 1) s->latitude = dv;
         else if (sscanf(line, "longitude=%lf", &dv) == 1) s->longitude = dv;
         else if (sscanf(line, "scanlines=%d", &v) == 1) s->scanlines = v ? 1 : 0;
+        else if (sscanf(line, "vignette=%d", &v) == 1) s->vignette = v ? 1 : 0;
         else if (sscanf(line, "brightness=%d", &v) == 1) {
             if (v < 50) v = 50;
             if (v > 100) v = 100;
@@ -133,6 +135,7 @@ bool storage_save_settings(Storage *st, const Settings *s) {
     fprintf(f, "latitude=%.5f\n", s->latitude);
     fprintf(f, "longitude=%.5f\n", s->longitude);
     fprintf(f, "scanlines=%d\n", s->scanlines);
+    fprintf(f, "vignette=%d\n", s->vignette);
     fprintf(f, "brightness=%d\n", s->brightness);
     fprintf(f, "font_size=%d\n", s->font_size);
     fprintf(f, "font_en_px=%d\n", s->font_en_px);
@@ -417,4 +420,145 @@ bool storage_free_mb(const char *path, long *free_mb, long *total_mb) {
     *total_mb = (long)((s.f_blocks * (unsigned long long)s.f_frsize) / (1024 * 1024));
     return true;
 #endif
+}
+
+static bool path_exists(const char *path) {
+#ifdef _WIN32
+    DWORD a = GetFileAttributesA(path);
+    return a != INVALID_FILE_ATTRIBUTES;
+#else
+    struct stat st;
+    return stat(path, &st) == 0;
+#endif
+}
+
+static bool is_dir(const char *path) {
+#ifdef _WIN32
+    DWORD a = GetFileAttributesA(path);
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+#else
+    struct stat st;
+    if (stat(path, &st) != 0) return false;
+    return S_ISDIR(st.st_mode);
+#endif
+}
+
+static bool copy_file_bin(const char *src, const char *dst) {
+    FILE *in = fopen(src, "rb");
+    if (!in) return false;
+    FILE *out = fopen(dst, "wb");
+    if (!out) { fclose(in); return false; }
+    char buf[4096];
+    size_t n;
+    bool ok = true;
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) { ok = false; break; }
+    }
+    if (ferror(in)) ok = false;
+    fclose(in);
+    fclose(out);
+    if (!ok) storage_delete_file(dst);
+    return ok;
+}
+
+/* Recursively copy src_dir → dst_dir. Counts into *files / *dirs / *errors. */
+static void copy_tree(const char *src_dir, const char *dst_dir,
+                      int *files, int *dirs, int *errors) {
+    if (!is_dir(src_dir)) { (*errors)++; return; }
+    mkdir(dst_dir, 0755);
+    (*dirs)++;
+
+#ifdef _WIN32
+    char pattern[PP_MAX_PATH];
+    snprintf(pattern, sizeof(pattern), "%s\\*", src_dir);
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0) continue;
+        char sp[PP_MAX_PATH], dp[PP_MAX_PATH];
+        snprintf(sp, sizeof(sp), "%s\\%s", src_dir, fd.cFileName);
+        snprintf(dp, sizeof(dp), "%s\\%s", dst_dir, fd.cFileName);
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            copy_tree(sp, dp, files, dirs, errors);
+        } else {
+            if (copy_file_bin(sp, dp)) (*files)++;
+            else (*errors)++;
+        }
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+#else
+    DIR *d = opendir(src_dir);
+    if (!d) { (*errors)++; return; }
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+        char sp[PP_MAX_PATH], dp[PP_MAX_PATH];
+        snprintf(sp, sizeof(sp), "%s/%s", src_dir, ent->d_name);
+        snprintf(dp, sizeof(dp), "%s/%s", dst_dir, ent->d_name);
+        if (is_dir(sp)) {
+            copy_tree(sp, dp, files, dirs, errors);
+        } else {
+            if (copy_file_bin(sp, dp)) (*files)++;
+            else (*errors)++;
+        }
+    }
+    closedir(d);
+#endif
+}
+
+bool storage_backup_data(Storage *st, StorageBackupResult *out) {
+    if (out) memset(out, 0, sizeof(*out));
+    if (!st || !out) return false;
+
+    char backup_root[PP_MAX_PATH];
+    join2(backup_root, sizeof(backup_root), st->root, "backup");
+    mkdir(backup_root, 0755);
+
+    time_t t = time(NULL);
+    struct tm *tm = localtime(&t);
+    if (!tm) return false;
+
+    char stamp[32];
+    snprintf(stamp, sizeof(stamp), "%04d%02d%02d",
+             tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday);
+
+    char dest[PP_MAX_PATH];
+    join2(dest, sizeof(dest), backup_root, stamp);
+    /* Same-day re-run: keep both snapshots with a time suffix. */
+    if (path_exists(dest)) {
+        snprintf(stamp, sizeof(stamp), "%04d%02d%02d_%02d%02d%02d",
+                 tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday,
+                 tm->tm_hour, tm->tm_min, tm->tm_sec);
+        join2(dest, sizeof(dest), backup_root, stamp);
+    }
+
+    int files = 0, dirs = 0, errors = 0;
+    copy_tree(st->data, dest, &files, &dirs, &errors);
+
+    /* Manifest so the folder is self-describing on the SD card. */
+    char man[PP_MAX_PATH];
+    join2(man, sizeof(man), dest, "BACKUP.txt");
+    FILE *f = fopen(man, "w");
+    if (f) {
+        fprintf(f, "PocketPip backup\n");
+        fprintf(f, "version=%s\n", PP_APP_VERSION);
+        fprintf(f, "stamp=%s\n", stamp);
+        fprintf(f, "files=%d\n", files);
+        fprintf(f, "dirs=%d\n", dirs);
+        fprintf(f, "errors=%d\n", errors);
+        fprintf(f, "note=Snapshot of data/ only. Safe for Onion — stays under this app folder.\n");
+        fclose(f);
+        files++;
+    } else {
+        errors++;
+    }
+
+    out->files = files;
+    out->dirs = dirs;
+    out->errors = errors;
+    out->ok = (errors == 0 && path_exists(dest)) ? 1 : 0;
+    snprintf(out->dest, sizeof(out->dest), "%s", dest);
+    snprintf(out->stamp, sizeof(out->stamp), "%s", stamp);
+    return out->ok != 0;
 }

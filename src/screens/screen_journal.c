@@ -28,7 +28,7 @@ static void save_day(App *app) {
     storage_ensure_dirs(&app->storage);
     storage_write_file(S.path, S.text);
     S.dirty = false;
-    (void)app;
+    app_flash_status(app, "SAVED");
 }
 
 static void shift_day(App *app, int delta) {

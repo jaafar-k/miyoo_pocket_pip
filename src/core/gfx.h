@@ -8,6 +8,7 @@ typedef struct {
     SDL_Surface *screen;
     ThemeColors colors;
     int scanlines;
+    int vignette;   /* 0/1 — corner/edge darken post-pass */
     int font_scale; /* 1=small..3=large (preset); 4=custom uses en_px/ar_px */
     int en_px;      /* Latin CRT cell height in pixels */
     int ar_px;      /* Arabic Adir cell height in pixels */
@@ -18,7 +19,7 @@ typedef struct {
 
 bool gfx_init(Gfx *g, const char *title);
 void gfx_shutdown(Gfx *g);
-void gfx_set_theme(Gfx *g, const ThemeColors *c, int scanlines);
+void gfx_set_theme(Gfx *g, const ThemeColors *c, int scanlines, int vignette);
 void gfx_set_font_size(Gfx *g, int font_size); /* preset 1..3 (compat) */
 void gfx_set_fonts(Gfx *g, int font_size, int en_px, int ar_px); /* 4=custom */
 int gfx_scale(const Gfx *g, int relative);     /* glyph advance width in pixels */
@@ -26,6 +27,8 @@ int gfx_line_h(const Gfx *g);                  /* body line height */
 void gfx_glyph_px(const Gfx *g, int relative, int *cw, int *ch);
 /* Adir cell size (custom ar_px, or preset). */
 void gfx_adir_cell_px(const Gfx *g, int *cw, int *ch);
+/* Largest baked Adir cell strictly below ar_px (1:1 draw, no NN stretch). */
+int gfx_adir_px_below(int ar_px);
 void gfx_begin(Gfx *g);
 void gfx_end(Gfx *g);
 

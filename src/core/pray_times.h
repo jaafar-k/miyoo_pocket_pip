@@ -20,7 +20,7 @@ double pray_tz_offset_hours(int y, int m, int d);
 bool pray_times_compute(PrayTimes *out, int y, int m, int d,
                         double lat, double lon, double tz_hours);
 
-/* "HH:MM" or Arabic-Indic digits when arabic != 0. */
+/* "H:MM" / Arabic-Indic digits when arabic != 0. No AM/PM (prayer context). */
 void pray_format_hm(char *buf, size_t n, int minutes, int arabic);
 
 /* Short header labels; arabic uses Adir-friendly Arabic script. */

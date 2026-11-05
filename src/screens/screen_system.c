@@ -8,6 +8,7 @@ typedef enum {
     SYS_FONT_EN,
     SYS_FONT_AR,
     SYS_SCAN,
+    SYS_VIGNETTE,
     SYS_HIJRI_ENABLE,
     SYS_HIJRI_LANG,
     SYS_HIJRI_MODE,
@@ -17,6 +18,7 @@ typedef enum {
     SYS_LON,
     SYS_BATTERY,
     SYS_STORAGE,
+    SYS_BACKUP,
     SYS_CONTROLS,
     SYS_ABOUT,
     SYS_COUNT
@@ -43,8 +45,10 @@ static struct {
     int ctrl_scroll;
     bool show_controls;
     bool edit_hijri;
+    bool confirm_backup;
     int edit_field; /* 0=y 1=m 2=d */
     int ey, em, ed;
+    char last_backup[48]; /* stamp shown after success, or empty */
 } S;
 
 static int hijri_on(const App *app) { return app->settings.hijri_enabled; }
@@ -93,9 +97,32 @@ static void update_hijri_editor(App *app) {
     if (input_pressed(&app->input, PP_KEY_B)) S.edit_hijri = false;
 }
 
+static void run_backup(App *app) {
+    /* Flush live state so the snapshot is current. */
+    app_save_settings(app);
+    timekeep_save(&app->timekeep, &app->storage);
+
+    StorageBackupResult r;
+    bool ok = storage_backup_data(&app->storage, &r);
+    S.confirm_backup = false;
+    if (ok) {
+        snprintf(S.last_backup, sizeof(S.last_backup), "%s", r.stamp);
+        app_flash_status(app, "BACKUP OK");
+    } else {
+        S.last_backup[0] = 0;
+        app_flash_status(app, "BACKUP FAIL");
+    }
+}
+
 static void update(App *app, Uint32 dt) {
     (void)dt;
     if (S.edit_hijri) { update_hijri_editor(app); return; }
+    if (S.confirm_backup) {
+        if (input_pressed(&app->input, PP_KEY_A) || input_pressed(&app->input, PP_KEY_START))
+            run_backup(app);
+        if (input_pressed(&app->input, PP_KEY_B)) S.confirm_backup = false;
+        return;
+    }
     if (S.show_controls) {
         if (input_pressed(&app->input, PP_KEY_B) || input_pressed(&app->input, PP_KEY_A))
             S.show_controls = false;
@@ -138,6 +165,10 @@ static void update(App *app, Uint32 dt) {
             app->settings.scanlines = app->settings.scanlines ? 0 : 1;
             app_apply_theme(app);
             break;
+        case SYS_VIGNETTE:
+            app->settings.vignette = app->settings.vignette ? 0 : 1;
+            app_apply_theme(app);
+            break;
         case SYS_HIJRI_ENABLE:
             app->settings.hijri_enabled = app->settings.hijri_enabled ? 0 : 1;
             break;
@@ -170,9 +201,15 @@ static void update(App *app, Uint32 dt) {
     }
 
     if (input_pressed(&app->input, PP_KEY_A)) {
+        if (S.sel == SYS_BACKUP) { S.confirm_backup = true; return; }
         if (S.sel == SYS_CONTROLS) { S.show_controls = true; S.ctrl_scroll = 0; }
         if (S.sel == SYS_SCAN) {
             app->settings.scanlines = app->settings.scanlines ? 0 : 1;
+            app_apply_theme(app);
+            app_save_settings(app);
+        }
+        if (S.sel == SYS_VIGNETTE) {
+            app->settings.vignette = app->settings.vignette ? 0 : 1;
             app_apply_theme(app);
             app_save_settings(app);
         }
@@ -233,6 +270,18 @@ static void draw(App *app) {
 
     if (S.edit_hijri) { draw_hijri_editor(app); return; }
 
+    if (S.confirm_backup) {
+        gfx_fill(g, 60, 130, PP_W - 120, 200, g->colors.panel);
+        gfx_rect(g, 60, 130, PP_W - 120, 200, g->colors.accent);
+        gfx_text_centered(g, PP_W / 2, 150, "EXPORT DATA BACKUP?", g->colors.accent, 1);
+        gfx_text_centered(g, PP_W / 2, 180, "Copies data/ to backup/YYYYMMDD/", g->colors.text, 1);
+        gfx_text_centered(g, PP_W / 2, 200, "under this app folder on the SD.", g->colors.text, 1);
+        gfx_text_centered(g, PP_W / 2, 230, "Does not touch Onion Saves/Roms.", g->colors.dim, 1);
+        gfx_text_centered(g, PP_W / 2, 260, "Live data is never overwritten.", g->colors.dim, 1);
+        gfx_text_centered(g, PP_W / 2, 295, "A:BACKUP  B:CANCEL", g->colors.accent, 1);
+        return;
+    }
+
     if (S.show_controls) {
         const char *lines[] = {
             "MIYOO CONTROLS",
@@ -243,11 +292,12 @@ static void draw(App *app) {
             "B             Back / cancel",
             "X             Context (lap/jump/rename)",
             "Y             Alternate mode / clear",
-            "START         Keyboard OK / search",
-            "SELECT        Delete note / VKB EN↔AR",
+            "START         Dismiss alarm / VKB OK",
+            "SELECT        Delete note/alarm / VKB EN↔AR",
             "VKB           A:key X:space Y:del L2:shift",
             "VKB           L1/R1:cursor  edges wrap",
-            "L2 / R2       Cal month / Notes pin+group",
+            "Y on TIME     Clock/SW/CD/Alarm modes",
+            "L2 / R2       Cal month / Notes / presets",
             "SELECT+L/R    Fine-tune lat/lon (0.01)",
             "MENU          Quit PocketPip",
             "",
@@ -273,9 +323,9 @@ static void draw(App *app) {
     long free_mb = -1, total_mb = -1;
     storage_free_mb(app->storage.data, &free_mb, &total_mb);
 
-    char theme_v[32], bright_v[32], font_v[16], font_en_v[16], font_ar_v[16], scan_v[16];
+    char theme_v[32], bright_v[32], font_v[16], font_en_v[16], font_ar_v[16], scan_v[16], vig_v[16];
     char en_v[8], lang_v[12], mode_v[16], offset_v[24], date_v[64];
-    char lat_v[24], lon_v[24], bat_v[32], stor_v[48];
+    char lat_v[24], lon_v[24], bat_v[32], stor_v[48], bak_v[48];
     int ar = app->settings.hijri_arabic;
     int fen = app->settings.font_en_px, far = app->settings.font_ar_px;
     if (app->settings.font_size <= 3)
@@ -294,6 +344,7 @@ static void draw(App *app) {
         snprintf(font_ar_v, sizeof(font_ar_v), "%d (auto)", far);
     }
     snprintf(scan_v, sizeof(scan_v), "%s", app->settings.scanlines ? "ON" : "OFF");
+    snprintf(vig_v, sizeof(vig_v), "%s", app->settings.vignette ? "ON" : "OFF");
     snprintf(en_v, sizeof(en_v), "%s", hijri_on(app) ? "ON" : "OFF");
     if (!hijri_on(app)) {
         snprintf(lang_v, sizeof(lang_v), "-");
@@ -316,18 +367,22 @@ static void draw(App *app) {
     else snprintf(bat_v, sizeof(bat_v), "%d%%%s", bat, charging ? " CHG" : "");
     if (free_mb < 0) snprintf(stor_v, sizeof(stor_v), "N/A");
     else snprintf(stor_v, sizeof(stor_v), "%ld / %ld MB free", free_mb, total_mb);
+    if (S.last_backup[0])
+        snprintf(bak_v, sizeof(bak_v), "%s", S.last_backup);
+    else
+        snprintf(bak_v, sizeof(bak_v), "A:EXPORT");
 
     const char *labels[SYS_COUNT] = {
-        "THEME", "BRIGHTNESS", "FONT SIZE", "ENGLISH PX", "ARABIC PX", "SCANLINES",
+        "THEME", "BRIGHTNESS", "FONT SIZE", "ENGLISH PX", "ARABIC PX", "SCANLINES", "VIGNETTE",
         "ENABLED", "LANGUAGE", "MODE", "OFFSET", "DATE",
         "LATITUDE", "LONGITUDE",
-        "BATTERY", "STORAGE", "CONTROLS", "ABOUT"
+        "BATTERY", "STORAGE", "BACKUP", "CONTROLS", "ABOUT"
     };
     const char *values[SYS_COUNT] = {
-        theme_v, bright_v, font_v, font_en_v, font_ar_v, scan_v,
+        theme_v, bright_v, font_v, font_en_v, font_ar_v, scan_v, vig_v,
         en_v, lang_v, mode_v, offset_v, date_v,
         lat_v, lon_v,
-        bat_v, stor_v, "VIEW", "v1.0"
+        bat_v, stor_v, bak_v, "VIEW", "v" PP_APP_VERSION
     };
 
     /* Layout with category headers; map item -> content y (pre-scroll) */
@@ -337,7 +392,7 @@ static void draw(App *app) {
 
     sec_y[0] = y;
     y += gap + 4;
-    for (int i = SYS_THEME; i <= SYS_SCAN; i++) {
+    for (int i = SYS_THEME; i <= SYS_VIGNETTE; i++) {
         item_y[i] = y;
         y += gap;
     }

@@ -199,8 +199,11 @@ static void enter(App *app) {
 }
 
 static void leave(App *app) {
-    if (S.mode == NM_EDIT && S.dirty) storage_write_file(S.path, S.body);
-    (void)app;
+    if (S.mode == NM_EDIT && S.dirty) {
+        storage_write_file(S.path, S.body);
+        S.dirty = false;
+        app_flash_status(app, "SAVED");
+    }
 }
 
 static void finish_vkb(App *app) {
@@ -219,6 +222,7 @@ static void finish_vkb(App *app) {
         S.dirty = true;
         storage_write_file(S.path, S.body);
         S.dirty = false;
+        app_flash_status(app, "SAVED");
     } else if (S.mode == NM_RENAME) {
         if (!S.name_buf[0]) { S.mode = NM_LIST; return; }
         if (!strstr(S.name_buf, ".txt")) {
@@ -317,7 +321,11 @@ static void update(App *app, Uint32 dt) {
 
     if (S.mode == NM_EDIT) {
         if (input_pressed(&app->input, PP_KEY_B)) {
-            if (S.dirty) storage_write_file(S.path, S.body);
+            if (S.dirty) {
+                storage_write_file(S.path, S.body);
+                S.dirty = false;
+                app_flash_status(app, "SAVED");
+            }
             S.mode = NM_LIST;
             S.edit_scroll = 0;
             refresh_list(app);

@@ -1,10 +1,7 @@
-- Tasks / checklist tab — Pip-Boy “QUESTS”: due dates, pin to day, open from CAL. Reuses notes storage patterns.
-- Data backup/export — One-shot copy of data/ to backup/YYYYMMDD/ or a single archive on SD. Safe for Onion users.
-- Alarm clock — Persisted alarms and stopwatch that work while on any tab (not just countdown on TIME) across tab switches and relaunch.
-- visual: Theme packs: CRT phosphor variants, high-contrast, monochrome.
+- Tasks tab — Pip-Boy “QUESTS”: optional due dates. All in 1 txt file. Separate into 2 table, Active and Complete. Allow editing and deletion. A face-button toggles completion status for selected quest.
+- ~~visual: Theme packs: CRT phosphor variants, high-contrast, monochrome.~~
+- ~~visual: Corner vignette / darker edges so the panel feels inset in a chassis.~~
+- ~~Boot splash: 0.5s “ROBCO INDUSTRIES (TM) TERMLINK PROTOCOL” → “POCKETPIP v1.x” then tabs.~~
+- ~~Quit screen: “SYSTEM HALTED” / “POWERING DOWN…” for a beat before exit.~~
 - Status bar battery % + low-battery blink - note that battery in the settings is currently not working on Miyoo
-- visual: Corner vignette / darker edges so the panel feels inset in a chassis.
-- Boot splash: 0.5s “ROBCO INDUSTRIES (TM) TERMLINK PROTOCOL” → “POCKETPIP v1.x” then tabs.
-- Quit screen: “SYSTEM HALTED” / “POWERING DOWN…” for a beat before exit.
-- Status ticks: OK, RDY, REC, SAVED flash briefly after journal/note save.
-- "Next prayer in ..." for Fajr, Dhuhr, and Maghrib in Cal and Time screens
+- ~~Status ticks: SAVED flash briefly in corner after journal/note save.~~
