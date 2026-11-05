@@ -41,7 +41,8 @@ jobs:
             src/core/arabic.c src/core/audio.c src/core/vkb.c src/core/timekeep.c src/core/app.c \
             src/screens/screen_time.c src/screens/screen_cal.c \
             src/screens/screen_journal.c src/screens/screen_notes.c \
-            src/screens/screen_calc.c src/screens/screen_system.c \
+            src/screens/screen_quests.c src/screens/screen_calc.c \
+            src/screens/screen_play.c src/screens/screen_system.c \
             -o dist/PocketPip/PocketPip \
             -L"$SYSROOT/usr/lib" -lSDL -lpthread -lm
           chmod +x dist/PocketPip/PocketPip dist/PocketPip/launch.sh
