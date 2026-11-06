@@ -1,5 +1,5 @@
 /*
- * screen_play.c — Mini-games hub (ROBCO, Snake, 2048, Hadiths, Calculator, Morse).
+ * screen_play.c — Mini-games hub (ROBCO, Snake, 2048, Prayers, Hadiths, Calc, Morse).
  *
  * Pattern (same as every screen):
  *   enter()  — tab became active; reset local state
@@ -15,6 +15,7 @@
  *   rob_*      — ROBCO terminal hacker game
  *   sn_*       — Snake
  *   g48_*      — "game 2048" (g48 = 2048 abbreviated)
+ *   pr_*       — prayer-times week browser
  *   hq_*       — hadith quotes browser
  *   morse_*    — Morse encode/decode helper
  *   dt         — milliseconds since last frame (from the main loop)
@@ -22,36 +23,36 @@
 #include "../core/app.h"
 #include "../core/ui.h"
 #include "../core/hadith_quotes.h"
+#include "../core/pray_times.h"
+#include "../core/date_hijri.h"
 #include "../core/utf8.h"
 
-/* Which "child page" is visible. Values after PLAY_MENU match MENU_LABELS order+1. */
+/* Which "child page" is visible. Menu entries map to these via menu_build(). */
 enum {
     PLAY_MENU = 0,
     PLAY_ROBCO,
     PLAY_SNAKE,
     PLAY_2048,
+    PLAY_PRAYERS,
     PLAY_HADITHS,
     PLAY_CALC,
     PLAY_MORSE
 };
 
 enum {
-    MENU_N = 6,          /* how many entries in the PLAY menu list */
+    MENU_MAX = 7,        /* ROBCO..MORSE with Prayers+Hadiths when Hijri on */
     ROBCO_WORDS = 12,    /* candidates shown on the ROBCO terminal */
-    ROBCO_TRIES = 4      /* wrong guesses allowed before lockout */
+    ROBCO_TRIES = 4,     /* wrong guesses allowed before lockout */
+    PRAY_WEEK_N = 7      /* anchor day + next 6 */
 };
 /* Snake playfield in *cells* (not pixels). SN_MAX = max snake body length. */
 enum { SN_W = 20, SN_H = 14, SN_MAX = SN_W * SN_H };
 enum { G2048_N = 4 };    /* 4×4 board */
 
-static const char *MENU_LABELS[MENU_N] = {
-    "ROBCO LOCK",
-    "SNAKE",
-    "2048",
-    "HADITHS",
-    "CALCULATOR",
-    "MORSE"
-};
+typedef struct {
+    const char *label;
+    int mode; /* PLAY_* child (not PLAY_MENU) */
+} PlayMenuEntry;
 
 /* 5-letter terminals for ROBCO */
 static const char *ROBCO_POOL[] = {
@@ -155,7 +156,9 @@ static const char *MORSE_09[10] = {
  */
 static struct {
     int mode;       /* PLAY_* which child screen is showing */
-    int menu_sel;   /* highlighted row on the menu (0..MENU_N-1) */
+    int menu_sel;   /* highlighted row on the menu (0..menu_n-1) */
+    int menu_n;     /* live entry count from menu_build() */
+    PlayMenuEntry menu[MENU_MAX];
 
     /* --- ROBCO (Fallout terminal) --- */
     char rob_words[ROBCO_WORDS][6]; /* the 12 five-letter options (+ NUL) */
@@ -187,11 +190,35 @@ static struct {
     char morse_out[512];/* conversion result shown on screen */
     bool morse_edit;    /* true while waiting for VKB to finish */
 
+    /* --- Prayer week browser (Hijri-only) --- */
+    DateYMD pr_anchor;  /* first day of the visible week (anchor + next 6) */
+    bool pr_jump;       /* Jump To date modal */
+    int pr_jump_field;  /* 0=y 1=m 2=d */
+    int pr_jy, pr_jm, pr_jd;
+
     /* --- Hadith browser --- */
     int hq_filter; /* 0 = ALL speakers; 1..N = hadith_speaker_at(filter-1) */
     int hq_idx;    /* which hadith inside the *filtered* list (not global id) */
     int hq_scroll; /* line offset when the quote body is taller than the panel */
 } S;
+
+/* Rebuild PLAY menu; Prayers + Hadiths only when Hijri features are enabled. */
+static int menu_build(const App *app) {
+    int n = 0;
+    S.menu[n++] = (PlayMenuEntry){ "ROBCO LOCK", PLAY_ROBCO };
+    S.menu[n++] = (PlayMenuEntry){ "SNAKE", PLAY_SNAKE };
+    S.menu[n++] = (PlayMenuEntry){ "2048", PLAY_2048 };
+    if (app && app->settings.hijri_enabled) {
+        S.menu[n++] = (PlayMenuEntry){ "PRAYERS", PLAY_PRAYERS };
+        S.menu[n++] = (PlayMenuEntry){ "HADITHS", PLAY_HADITHS };
+    }
+    S.menu[n++] = (PlayMenuEntry){ "CALCULATOR", PLAY_CALC };
+    S.menu[n++] = (PlayMenuEntry){ "MORSE", PLAY_MORSE };
+    S.menu_n = n;
+    if (S.menu_sel >= S.menu_n) S.menu_sel = S.menu_n > 0 ? S.menu_n - 1 : 0;
+    if (S.menu_sel < 0) S.menu_sel = 0;
+    return S.menu_n;
+}
 
 /* Count letters that match in the same position (Fallout "likeness" hint). */
 static int likeness(const char *a, const char *b) {
@@ -327,8 +354,14 @@ static bool g48_line_left(int *line) {
     return changed;
 }
 
+static void g48_update_highscore(App *app) {
+    if (S.g48_score <= app->settings.highscore_2048) return;
+    app->settings.highscore_2048 = S.g48_score;
+    app_save_settings(app);
+}
+
 /* dx/dy are direction of the swipe: (-1,0)=left, (1,0)=right, (0,-1)=up, (0,1)=down. */
-static void g48_move(int dx, int dy) {
+static void g48_move(App *app, int dx, int dy) {
     if (S.g48_over) return;
     bool moved = false;
     if (dx < 0) { /* left — each row already faces "left" */
@@ -357,6 +390,7 @@ static void g48_move(int dx, int dy) {
         }
     }
     if (moved) {
+        g48_update_highscore(app);
         g48_spawn();
         if (!g48_can_move()) S.g48_over = true;
     }
@@ -464,14 +498,43 @@ static void hadiths_start(void) {
     S.hq_scroll = 0;
 }
 
+static void pr_shift_days(int delta) {
+    long j = date_to_jdn(S.pr_anchor.y, S.pr_anchor.m, S.pr_anchor.d) + delta;
+    date_from_jdn(j, &S.pr_anchor.y, &S.pr_anchor.m, &S.pr_anchor.d);
+}
+
+static void pr_shift_months(int delta) {
+    int y = S.pr_anchor.y;
+    int m = S.pr_anchor.m + delta;
+    int d = S.pr_anchor.d;
+    while (m < 1) { m += 12; y--; }
+    while (m > 12) { m -= 12; y++; }
+    if (y < 1) y = 1;
+    if (y > 9999) y = 9999;
+    int dim = date_days_in_month(y, m);
+    if (d > dim) d = dim;
+    S.pr_anchor.y = y;
+    S.pr_anchor.m = m;
+    S.pr_anchor.d = d;
+}
+
+static void prayers_start(void) {
+    S.pr_anchor = date_today(); /* today + next 6 days */
+    S.pr_jump = false;
+    S.pr_jump_field = 0;
+    S.pr_jy = S.pr_anchor.y;
+    S.pr_jm = S.pr_anchor.m;
+    S.pr_jd = S.pr_anchor.d;
+}
+
 /* Tab focused: seed RNG once per process, always land on the menu. */
 static void enter(App *app) {
-    (void)app;
     static bool seeded;
     if (!seeded) { srand((unsigned)time(NULL)); seeded = true; }
     memset(&S, 0, sizeof(S));
     S.mode = PLAY_MENU;
     S.menu_sel = 0;
+    menu_build(app);
 }
 
 /* Tab left: persist calc if open; abort Morse VKB so it doesn't stay modal. */
@@ -483,23 +546,91 @@ static void leave(App *app) {
 /* Enter a child game. `mode` is a PLAY_* value (not a menu index). */
 static void start_mode(App *app, int mode) {
     if (S.mode == PLAY_CALC) calc_leave(app); /* leaving calc mid-session → save history */
+    /* Hijri-gated modes: bounce to menu if setting flipped off while elsewhere. */
+    if ((mode == PLAY_PRAYERS || mode == PLAY_HADITHS) && !app->settings.hijri_enabled) {
+        S.mode = PLAY_MENU;
+        menu_build(app);
+        return;
+    }
     S.mode = mode;
     if (mode == PLAY_ROBCO) robco_start();
     else if (mode == PLAY_SNAKE) snake_start();
     else if (mode == PLAY_2048) g48_start();
+    else if (mode == PLAY_PRAYERS) prayers_start();
     else if (mode == PLAY_HADITHS) hadiths_start();
     else if (mode == PLAY_CALC) calc_enter(app);
     else if (mode == PLAY_MORSE) morse_start();
 }
 
 static void update_menu(App *app) {
+    menu_build(app);
+    int n = S.menu_n;
+    if (n <= 0) return;
     if (input_repeat(&app->input, PP_KEY_UP))
-        S.menu_sel = (S.menu_sel + MENU_N - 1) % MENU_N;
+        S.menu_sel = (S.menu_sel + n - 1) % n;
     if (input_repeat(&app->input, PP_KEY_DOWN))
-        S.menu_sel = (S.menu_sel + 1) % MENU_N;
+        S.menu_sel = (S.menu_sel + 1) % n;
     if (input_pressed(&app->input, PP_KEY_A) || input_pressed(&app->input, PP_KEY_START))
-        /* menu_sel 0..5 → PLAY_ROBCO..PLAY_MORSE (PLAY_MENU is 0, so +1). */
-        start_mode(app, S.menu_sel + 1);
+        start_mode(app, S.menu[S.menu_sel].mode);
+}
+
+static void update_prayers_jump(App *app) {
+    int *slot = S.pr_jump_field == 0 ? &S.pr_jy
+              : (S.pr_jump_field == 1 ? &S.pr_jm : &S.pr_jd);
+    int maxv = S.pr_jump_field == 0 ? 9999 : (S.pr_jump_field == 1 ? 12 : 31);
+    int minv = S.pr_jump_field == 0 ? 1 : 1;
+    if (input_repeat(&app->input, PP_KEY_LEFT))
+        S.pr_jump_field = (S.pr_jump_field + 2) % 3;
+    if (input_repeat(&app->input, PP_KEY_RIGHT))
+        S.pr_jump_field = (S.pr_jump_field + 1) % 3;
+    if (S.pr_jump_field == 2)
+        maxv = date_days_in_month(S.pr_jy, S.pr_jm);
+    if (input_repeat(&app->input, PP_KEY_UP)) {
+        (*slot)++;
+        if (*slot > maxv) *slot = minv;
+    }
+    if (input_repeat(&app->input, PP_KEY_DOWN)) {
+        (*slot)--;
+        if (*slot < minv) *slot = maxv;
+    }
+    if (S.pr_jd > date_days_in_month(S.pr_jy, S.pr_jm))
+        S.pr_jd = date_days_in_month(S.pr_jy, S.pr_jm);
+    if (input_pressed(&app->input, PP_KEY_A)) {
+        if (date_valid_gregorian(S.pr_jy, S.pr_jm, S.pr_jd)) {
+            S.pr_anchor.y = S.pr_jy;
+            S.pr_anchor.m = S.pr_jm;
+            S.pr_anchor.d = S.pr_jd;
+        }
+        S.pr_jump = false;
+    }
+    if (input_pressed(&app->input, PP_KEY_B) || input_pressed(&app->input, PP_KEY_X))
+        S.pr_jump = false;
+}
+
+static void update_prayers(App *app) {
+    if (!app->settings.hijri_enabled) {
+        S.mode = PLAY_MENU;
+        menu_build(app);
+        return;
+    }
+    if (S.pr_jump) { update_prayers_jump(app); return; }
+    if (input_pressed(&app->input, PP_KEY_B)) { S.mode = PLAY_MENU; return; }
+    /* L1/R1 = ±1 week (screen_play_blocks_tabs claims them); L2/R2 = ±1 month. */
+    if (input_repeat(&app->input, PP_KEY_L)) pr_shift_days(-PRAY_WEEK_N);
+    if (input_repeat(&app->input, PP_KEY_R)) pr_shift_days(PRAY_WEEK_N);
+    if (input_repeat(&app->input, PP_KEY_L2)) pr_shift_months(-1);
+    if (input_repeat(&app->input, PP_KEY_R2)) pr_shift_months(1);
+    if (input_pressed(&app->input, PP_KEY_X)) {
+        S.pr_jump = true;
+        S.pr_jump_field = 0;
+        S.pr_jy = S.pr_anchor.y;
+        S.pr_jm = S.pr_anchor.m;
+        S.pr_jd = S.pr_anchor.d;
+    }
+    if (input_pressed(&app->input, PP_KEY_Y)) {
+        S.pr_anchor = date_today();
+        app_flash_status(app, "TODAY");
+    }
 }
 
 /* calc_update returns true when the user pressed B to leave the calculator. */
@@ -511,6 +642,11 @@ static void update_calc(App *app, Uint32 dt) {
 }
 
 static void update_hadiths(App *app) {
+    if (!app->settings.hijri_enabled) {
+        S.mode = PLAY_MENU;
+        menu_build(app);
+        return;
+    }
     if (input_pressed(&app->input, PP_KEY_B)) { S.mode = PLAY_MENU; return; }
 
     int sp_n = hadith_speaker_count();
@@ -608,10 +744,10 @@ static void update_2048(App *app) {
     if (input_pressed(&app->input, PP_KEY_B)) { S.mode = PLAY_MENU; return; }
     if (input_pressed(&app->input, PP_KEY_Y)) { g48_start(); return; }
     if (S.g48_over) return;
-    if (input_pressed(&app->input, PP_KEY_LEFT)) g48_move(-1, 0);
-    else if (input_pressed(&app->input, PP_KEY_RIGHT)) g48_move(1, 0);
-    else if (input_pressed(&app->input, PP_KEY_UP)) g48_move(0, -1);
-    else if (input_pressed(&app->input, PP_KEY_DOWN)) g48_move(0, 1);
+    if (input_pressed(&app->input, PP_KEY_LEFT)) g48_move(app, -1, 0);
+    else if (input_pressed(&app->input, PP_KEY_RIGHT)) g48_move(app, 1, 0);
+    else if (input_pressed(&app->input, PP_KEY_UP)) g48_move(app, 0, -1);
+    else if (input_pressed(&app->input, PP_KEY_DOWN)) g48_move(app, 0, 1);
 }
 
 /* Encode/decode helper; A opens VKB into morse_in, then morse_refresh(). */
@@ -644,6 +780,7 @@ static void update(App *app, Uint32 dt) {
     case PLAY_ROBCO:   update_robco(app); break;
     case PLAY_SNAKE:   update_snake(app, dt); break;
     case PLAY_2048:    update_2048(app); break;
+    case PLAY_PRAYERS: update_prayers(app); break;
     case PLAY_HADITHS: update_hadiths(app); break;
     case PLAY_CALC:    update_calc(app, dt); break;
     case PLAY_MORSE:   update_morse(app); break;
@@ -655,6 +792,10 @@ static const char *hints_for_mode(void) {
     case PLAY_ROBCO:   return "D-PAD:WORD  A:ENTRY  Y:RESET  B:BACK";
     case PLAY_SNAKE:   return "D-PAD:MOVE  A:PAUSE  Y:RESET  B:BACK";
     case PLAY_2048:    return "D-PAD:SLIDE  Y:RESET  B:BACK";
+    case PLAY_PRAYERS:
+        return S.pr_jump
+            ? "L/R:FIELD  UP/DN:ADJUST  A:GO  B:CANCEL"
+            : "L1/R1:WEEK  L2/R2:MONTH  X:JUMP  Y:TODAY  B:BACK";
     case PLAY_HADITHS: return "A:RANDOM  L/R:FILTER  UP/DN:HADITH  X/Y:SCROLL  B:BACK";
     case PLAY_CALC:    return calc_hints();
     case PLAY_MORSE:   return "A:EDIT  Y:ENC/DEC  B:BACK";
@@ -662,13 +803,15 @@ static const char *hints_for_mode(void) {
     }
 }
 
-static void draw_menu(Gfx *g, int py) {
+static void draw_menu(Gfx *g, App *app, int py) {
+    menu_build(app);
     gfx_panel(g, 80, py, PP_W - 160, UI_CONTENT_H);
     gfx_text(g, 100, py + 16, "SELECT PROGRAM", g->colors.accent, 1);
-    for (int i = 0; i < MENU_N; i++) {
+    int row_h = (S.menu_n > 6) ? 22 : 24;
+    for (int i = 0; i < S.menu_n; i++) {
         char line[40];
-        snprintf(line, sizeof(line), "%d. %s", i + 1, MENU_LABELS[i]);
-        ui_draw_list_item(g, 100, py + 48 + i * 24, PP_W - 220, line, i == S.menu_sel);
+        snprintf(line, sizeof(line), "%d. %s", i + 1, S.menu[i].label);
+        ui_draw_list_item(g, 100, py + 48 + i * row_h, PP_W - 220, line, i == S.menu_sel);
     }
 }
 
@@ -783,6 +926,117 @@ static void draw_hadith_body(Gfx *g, int x, int y, int w, int h, const char *tex
         dy += lh;
     }
     gfx_clip_clear(g);
+}
+
+/* Compact prayer schedule: header row + 7×(date line, times line). English values. */
+static void draw_prayers(App *app, int py) {
+    Gfx *g = &app->gfx;
+    const int pad = 10;
+    const int panel_x = 16;
+    const int panel_w = PP_W - 32;
+    gfx_panel(g, panel_x, py, panel_w, UI_CONTENT_H);
+
+    int ar = app->settings.hijri_arabic;
+    int saved_scale = g->font_scale, saved_en = g->en_px, saved_ar = g->ar_px;
+
+    /* Slightly small Latin so 7 day-rows fit under the chrome. */
+    int body_en = saved_en > 10 ? saved_en - 2 : saved_en;
+    if (body_en < 8) body_en = 8;
+    int hdr_en = body_en > 8 ? body_en - 2 : body_en;
+    if (hdr_en < 6) hdr_en = 6;
+    int hdr_ar = saved_ar > 16 ? saved_ar - 6 : saved_ar;
+    if (hdr_ar < 12) hdr_ar = 12;
+
+    const int cols = 5;
+    const char *hdrs[5] = {
+        pray_label_fajr(ar), pray_label_sunrise(ar), pray_label_dhuhr(ar),
+        pray_label_maghrib(ar), pray_label_midnight(ar)
+    };
+    int table_x = panel_x + pad;
+    int table_w = panel_w - pad * 2;
+    int col_w = table_w / cols;
+    int y = py + 8;
+
+    gfx_set_fonts(g, 4, hdr_en, hdr_ar);
+    int hdr_lh = gfx_line_h(g);
+    for (int i = 0; i < cols; i++) {
+        int vis = ar ? (cols - 1 - i) : i;
+        int cell_x = table_x + vis * col_w;
+        int tw = gfx_text_w(g, hdrs[i], 1);
+        if (tw <= col_w - 2)
+            gfx_text_centered(g, cell_x + col_w / 2, y, hdrs[i], g->colors.dim, 1);
+        else
+            gfx_text_clipped(g, cell_x + 1, y, col_w - 2, hdrs[i], g->colors.dim, 1);
+    }
+    y += hdr_lh + 4;
+    gfx_hline(g, table_x, y, table_w, g->colors.border);
+    y += 4;
+
+    gfx_set_fonts(g, 4, body_en, saved_ar);
+    int body_lh = gfx_line_h(g);
+    int row_h = body_lh * 2 + 6;
+    DateYMD today = date_today();
+
+    for (int di = 0; di < PRAY_WEEK_N; di++) {
+        long j = date_to_jdn(S.pr_anchor.y, S.pr_anchor.m, S.pr_anchor.d) + di;
+        int gy, gm, gd;
+        date_from_jdn(j, &gy, &gm, &gd);
+        int wd = date_weekday(gy, gm, gd);
+        bool is_today = (gy == today.y && gm == today.m && gd == today.d);
+
+        if (is_today) {
+            gfx_fill(g, table_x - 2, y - 1, table_w + 4, row_h - 1, g->colors.bg);
+            gfx_rect(g, table_x - 2, y - 1, table_w + 4, row_h - 1, g->colors.border);
+        }
+
+        /* Line 1: weekday + Gregorian date (always English). */
+        char dline[48];
+        snprintf(dline, sizeof(dline), "%s  %s %d, %d",
+                 date_weekday_name(wd), date_month_name(gm), gd, gy);
+        gfx_text(g, table_x + 2, y, dline,
+                 is_today ? g->colors.accent : g->colors.text, 1);
+
+        /* Line 2: five prayer times (English digits). */
+        PrayTimes pt;
+        double tz = pray_effective_tz(&app->settings, gy, gm, gd);
+        bool ok = pray_times_compute(&pt, gy, gm, gd,
+                                     app->settings.latitude, app->settings.longitude, tz);
+        int mins[5] = { 0, 0, 0, 0, 0 };
+        if (ok) {
+            mins[0] = pt.fajr; mins[1] = pt.sunrise; mins[2] = pt.dhuhr;
+            mins[3] = pt.maghrib; mins[4] = pt.midnight;
+        }
+        int ty = y + body_lh + 2;
+        for (int i = 0; i < cols; i++) {
+            int vis = ar ? (cols - 1 - i) : i;
+            int cell_x = table_x + vis * col_w;
+            char hm[16];
+            if (ok) pray_format_hm(hm, sizeof(hm), mins[i], 0);
+            else snprintf(hm, sizeof(hm), "--:--");
+            int tw = gfx_text_w(g, hm, 1);
+            if (tw <= col_w - 2)
+                gfx_text_centered(g, cell_x + col_w / 2, ty, hm, g->colors.text, 1);
+            else
+                gfx_text_clipped(g, cell_x + 1, ty, col_w - 2, hm, g->colors.text, 1);
+        }
+        y += row_h;
+    }
+
+    gfx_set_fonts(g, saved_scale, saved_en, saved_ar);
+
+    if (S.pr_jump) {
+        gfx_fill(g, 120, 160, 400, 120, g->colors.panel);
+        gfx_rect(g, 120, 160, 400, 120, g->colors.accent);
+        gfx_text_centered(g, PP_W / 2, 175, "JUMP TO DATE", g->colors.accent, 1);
+        char yb[16], mb[16], db[16];
+        snprintf(yb, sizeof(yb), "%04d", S.pr_jy);
+        snprintf(mb, sizeof(mb), "%02d", S.pr_jm);
+        snprintf(db, sizeof(db), "%02d", S.pr_jd);
+        gfx_text(g, 180, 210, yb, S.pr_jump_field == 0 ? g->colors.accent : g->colors.text, 2);
+        gfx_text(g, 280, 210, mb, S.pr_jump_field == 1 ? g->colors.accent : g->colors.text, 2);
+        gfx_text(g, 360, 210, db, S.pr_jump_field == 2 ? g->colors.accent : g->colors.text, 2);
+        gfx_text_centered(g, PP_W / 2, 250, "A:GO  B:CANCEL", g->colors.dim, 1);
+    }
 }
 
 static void draw_hadiths(Gfx *g, int py) {
@@ -923,16 +1177,21 @@ static void draw_snake(Gfx *g, int py) {
         gfx_text_centered(g, PP_W / 2, oy + gh / 2, "PAUSED", g->colors.accent, 1);
 }
 
-static void draw_2048(Gfx *g, int py) {
-    int cell = 70, gap = 8;
+static void draw_2048(App *app, int py) {
+    Gfx *g = &app->gfx;
+    int cell = 72, gap = 8;
     int gw = G2048_N * cell + (G2048_N + 1) * gap;
-    int ox = (PP_W - gw) / 2, oy = py + 24;
-    gfx_panel(g, ox - 12, py + 8, gw + 24, gw + 56);
+    int ox = (PP_W - gw) / 2, oy = py + 28;
+    gfx_panel(g, ox - 12, py + 8, gw + 24, gw + 60);
 
-    char sc[40];
+    char sc[48], best[40];
     snprintf(sc, sizeof(sc), "SCORE %d", S.g48_score);
-    gfx_text_centered(g, PP_W / 2, py + 16, sc, g->colors.accent, 1);
+    snprintf(best, sizeof(best), "BEST %d", app->settings.highscore_2048);
+    gfx_text(g, ox, py + 14, sc, g->colors.accent, 1);
+    int bw = gfx_text_w(g, best, 1);
+    gfx_text(g, ox + gw - bw, py + 14, best, g->colors.dim, 1);
 
+    int saved_scale = g->font_scale, saved_en = g->en_px, saved_ar = g->ar_px;
     for (int r = 0; r < G2048_N; r++) {
         for (int c = 0; c < G2048_N; c++) {
             int x = ox + gap + c * (cell + gap);
@@ -941,9 +1200,15 @@ static void draw_2048(Gfx *g, int py) {
             if (!S.g48[r][c]) continue;
             char n[8];
             snprintf(n, sizeof(n), "%d", S.g48[r][c]);
-            gfx_text_centered(g, x + cell / 2, y + cell / 2 - 6, n, g->colors.accent, 1);
+            /* Fixed tile size so SYS font doesn't shrink/swell board digits. */
+            int digits = (int)strlen(n);
+            int en = (digits >= 5) ? 12 : (digits >= 4) ? 16 : 20;
+            gfx_set_fonts(g, 4, en, saved_ar);
+            int th = gfx_line_h(g);
+            gfx_text_centered(g, x + cell / 2, y + (cell - th) / 2, n, g->colors.accent, 1);
         }
     }
+    gfx_set_fonts(g, saved_scale, saved_en, saved_ar);
     if (S.g48_over)
         gfx_text_centered(g, PP_W / 2, oy + gw + 8, "GAME OVER — Y:RESET", g->colors.accent, 1);
 }
@@ -970,10 +1235,15 @@ static void draw_morse(Gfx *g, int py) {
 
 static void draw(App *app) {
     Gfx *g = &app->gfx;
+    /* If Hijri was turned off while inside a gated child, bounce to menu. */
+    if ((S.mode == PLAY_PRAYERS || S.mode == PLAY_HADITHS) && !app->settings.hijri_enabled)
+        S.mode = PLAY_MENU;
+
     const char *sub = "PLAY";
     if (S.mode == PLAY_ROBCO) sub = "PLAY // ROBCO";
     else if (S.mode == PLAY_SNAKE) sub = "PLAY // SNAKE";
     else if (S.mode == PLAY_2048) sub = "PLAY // 2048";
+    else if (S.mode == PLAY_PRAYERS) sub = "PLAY // PRAYERS";
     else if (S.mode == PLAY_HADITHS) sub = "PLAY // HADITHS";
     else if (S.mode == PLAY_CALC) sub = "PLAY // CALC";
     else if (S.mode == PLAY_MORSE) sub = "PLAY // MORSE";
@@ -984,10 +1254,11 @@ static void draw(App *app) {
 
     int py = UI_CONTENT_Y;
     switch (S.mode) {
-    case PLAY_MENU:    draw_menu(g, py); break;
+    case PLAY_MENU:    draw_menu(g, app, py); break;
     case PLAY_ROBCO:   draw_robco(g, py); break;
     case PLAY_SNAKE:   draw_snake(g, py); break;
-    case PLAY_2048:    draw_2048(g, py); break;
+    case PLAY_2048:    draw_2048(app, py); break;
+    case PLAY_PRAYERS: draw_prayers(app, py); break;
     case PLAY_HADITHS: draw_hadiths(g, py); break;
     case PLAY_CALC:    calc_draw(g, py); break;
     case PLAY_MORSE:   draw_morse(g, py); break;
@@ -996,6 +1267,11 @@ static void draw(App *app) {
 
 bool screen_play_needs_anim(void) {
     return S.mode == PLAY_SNAKE && !S.sn_dead && !S.sn_paused;
+}
+
+bool screen_play_blocks_tabs(void) {
+    /* Keep L1/R1 for week scroll (and avoid tab flips during Jump To). */
+    return S.mode == PLAY_PRAYERS;
 }
 
 void screen_play_register(ScreenFns *s) {

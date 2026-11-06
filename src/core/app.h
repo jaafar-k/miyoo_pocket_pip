@@ -75,6 +75,7 @@ void screen_notes_register(ScreenFns *s);
 void screen_quests_register(ScreenFns *s);
 void screen_play_register(ScreenFns *s);
 bool screen_play_needs_anim(void); /* Snake running — keep 30 FPS */
+bool screen_play_blocks_tabs(void); /* true while L1/R1 belong to PLAY (prayers week nav) */
 void screen_system_register(ScreenFns *s);
 
 /* Calculator lives under PLAY (not a top-level tab). */

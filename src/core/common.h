@@ -104,6 +104,7 @@ typedef struct {
     int font_size;    /* 1=small, 2=normal, 3=large, 4=custom */
     int font_en_px;   /* Latin cell height in px (used when custom) */
     int font_ar_px;   /* Arabic/Adir cell height in px (used when custom) */
+    int highscore_2048; /* PLAY → 2048 best score */
 } Settings;
 
 /* Preset → px. Small 8/23, Normal 12/30, Large 16/37. */

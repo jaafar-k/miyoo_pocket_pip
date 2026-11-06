@@ -71,6 +71,7 @@ bool storage_load_settings(Storage *st, Settings *s) {
     s->show_seconds = 0;
     s->font_size = 1; /* Small */
     settings_font_preset_px(1, &s->font_en_px, &s->font_ar_px);
+    s->highscore_2048 = 0;
     FILE *f = fopen(st->settings_path, "r");
     if (!f) return false;
     char line[128];
@@ -109,6 +110,9 @@ bool storage_load_settings(Storage *st, Settings *s) {
         } else if (sscanf(line, "font_ar_px=%d", &v) == 1) {
             s->font_ar_px = v;
             got_ar = 1;
+        } else if (sscanf(line, "highscore_2048=%d", &v) == 1) {
+            if (v < 0) v = 0;
+            s->highscore_2048 = v;
         }
         /* font_face= ignored (Libron removed; CRT + Adir only) */
     }
@@ -156,6 +160,7 @@ bool storage_save_settings(Storage *st, const Settings *s) {
     fprintf(f, "font_size=%d\n", s->font_size);
     fprintf(f, "font_en_px=%d\n", s->font_en_px);
     fprintf(f, "font_ar_px=%d\n", s->font_ar_px);
+    fprintf(f, "highscore_2048=%d\n", s->highscore_2048);
     fclose(f);
     return true;
 }
