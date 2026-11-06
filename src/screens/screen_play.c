@@ -192,6 +192,8 @@ static struct {
 
     /* --- Prayer week browser (Hijri-only) --- */
     DateYMD pr_anchor;  /* first day of the visible week (anchor + next 6) */
+    int pr_scroll;      /* day-row offset when the week taller than the panel */
+    int pr_scroll_max;  /* last frame's max scroll (for clamping input) */
     bool pr_jump;       /* Jump To date modal */
     int pr_jump_field;  /* 0=y 1=m 2=d */
     int pr_jy, pr_jm, pr_jd;
@@ -501,6 +503,7 @@ static void hadiths_start(void) {
 static void pr_shift_days(int delta) {
     long j = date_to_jdn(S.pr_anchor.y, S.pr_anchor.m, S.pr_anchor.d) + delta;
     date_from_jdn(j, &S.pr_anchor.y, &S.pr_anchor.m, &S.pr_anchor.d);
+    S.pr_scroll = 0;
 }
 
 static void pr_shift_months(int delta) {
@@ -516,10 +519,39 @@ static void pr_shift_months(int delta) {
     S.pr_anchor.y = y;
     S.pr_anchor.m = m;
     S.pr_anchor.d = d;
+    S.pr_scroll = 0;
+}
+
+/* ISO-8601 week (Mon–Sun): week year, 1-based week, and weeks in that year (52/53). */
+static void pr_iso_week(int y, int m, int d, int *week, int *wyear, int *total) {
+    int wd = date_weekday(y, m, d); /* 0=Sun .. 6=Sat */
+    int iso_dow = (wd == 0) ? 7 : wd; /* Mon=1 .. Sun=7 */
+    long thu = date_to_jdn(y, m, d) + (4 - iso_dow);
+    int ty, tm, td;
+    date_from_jdn(thu, &ty, &tm, &td);
+
+    long jan4 = date_to_jdn(ty, 1, 4);
+    int j4wd = date_weekday(ty, 1, 4);
+    int j4iso = (j4wd == 0) ? 7 : j4wd;
+    long week1_thu = jan4 + (4 - j4iso);
+    int w = (int)((thu - week1_thu) / 7) + 1;
+
+    /* Dec 28 is always in the last ISO week of its year. */
+    long dec28 = date_to_jdn(ty, 12, 28);
+    int dwd = date_weekday(ty, 12, 28);
+    int diso = (dwd == 0) ? 7 : dwd;
+    long last_thu = dec28 + (4 - diso);
+    int tot = (int)((last_thu - week1_thu) / 7) + 1;
+
+    if (week) *week = w;
+    if (wyear) *wyear = ty;
+    if (total) *total = tot;
 }
 
 static void prayers_start(void) {
     S.pr_anchor = date_today(); /* today + next 6 days */
+    S.pr_scroll = 0;
+    S.pr_scroll_max = 0;
     S.pr_jump = false;
     S.pr_jump_field = 0;
     S.pr_jy = S.pr_anchor.y;
@@ -600,6 +632,7 @@ static void update_prayers_jump(App *app) {
             S.pr_anchor.y = S.pr_jy;
             S.pr_anchor.m = S.pr_jm;
             S.pr_anchor.d = S.pr_jd;
+            S.pr_scroll = 0;
         }
         S.pr_jump = false;
     }
@@ -615,11 +648,15 @@ static void update_prayers(App *app) {
     }
     if (S.pr_jump) { update_prayers_jump(app); return; }
     if (input_pressed(&app->input, PP_KEY_B)) { S.mode = PLAY_MENU; return; }
-    /* L1/R1 = ±1 week (screen_play_blocks_tabs claims them); L2/R2 = ±1 month. */
-    if (input_repeat(&app->input, PP_KEY_L)) pr_shift_days(-PRAY_WEEK_N);
-    if (input_repeat(&app->input, PP_KEY_R)) pr_shift_days(PRAY_WEEK_N);
+    /* Left/Right = ±1 week; L2/R2 = ±1 month; Up/Down scroll overflow rows. */
+    if (input_repeat(&app->input, PP_KEY_LEFT)) pr_shift_days(-PRAY_WEEK_N);
+    if (input_repeat(&app->input, PP_KEY_RIGHT)) pr_shift_days(PRAY_WEEK_N);
     if (input_repeat(&app->input, PP_KEY_L2)) pr_shift_months(-1);
     if (input_repeat(&app->input, PP_KEY_R2)) pr_shift_months(1);
+    if (input_repeat(&app->input, PP_KEY_UP))
+        S.pr_scroll = ui_clamp(S.pr_scroll - 1, 0, S.pr_scroll_max);
+    if (input_repeat(&app->input, PP_KEY_DOWN))
+        S.pr_scroll = ui_clamp(S.pr_scroll + 1, 0, S.pr_scroll_max);
     if (input_pressed(&app->input, PP_KEY_X)) {
         S.pr_jump = true;
         S.pr_jump_field = 0;
@@ -629,6 +666,7 @@ static void update_prayers(App *app) {
     }
     if (input_pressed(&app->input, PP_KEY_Y)) {
         S.pr_anchor = date_today();
+        S.pr_scroll = 0;
         app_flash_status(app, "TODAY");
     }
 }
@@ -795,7 +833,7 @@ static const char *hints_for_mode(void) {
     case PLAY_PRAYERS:
         return S.pr_jump
             ? "L/R:FIELD  UP/DN:ADJUST  A:GO  B:CANCEL"
-            : "L1/R1:WEEK  L2/R2:MONTH  X:JUMP  Y:TODAY  B:BACK";
+            : "L/R:WEEK  L2/R2:MONTH  UP/DN:SCROLL  X:JUMP  Y:TODAY  B:BACK";
     case PLAY_HADITHS: return "A:RANDOM  L/R:FILTER  UP/DN:HADITH  X/Y:SCROLL  B:BACK";
     case PLAY_CALC:    return calc_hints();
     case PLAY_MORSE:   return "A:EDIT  Y:ENC/DEC  B:BACK";
@@ -928,7 +966,7 @@ static void draw_hadith_body(Gfx *g, int x, int y, int w, int h, const char *tex
     gfx_clip_clear(g);
 }
 
-/* Compact prayer schedule: header row + 7×(date line, times line). English values. */
+/* Compact prayer schedule: week title + header + 7×(date, times). English values. */
 static void draw_prayers(App *app, int py) {
     Gfx *g = &app->gfx;
     const int pad = 10;
@@ -939,7 +977,6 @@ static void draw_prayers(App *app, int py) {
     int ar = app->settings.hijri_arabic;
     int saved_scale = g->font_scale, saved_en = g->en_px, saved_ar = g->ar_px;
 
-    /* Slightly small Latin so 7 day-rows fit under the chrome. */
     int body_en = saved_en > 10 ? saved_en - 2 : saved_en;
     if (body_en < 8) body_en = 8;
     int hdr_en = body_en > 8 ? body_en - 2 : body_en;
@@ -955,7 +992,17 @@ static void draw_prayers(App *app, int py) {
     int table_x = panel_x + pad;
     int table_w = panel_w - pad * 2;
     int col_w = table_w / cols;
-    int y = py + 8;
+    int y = py + 6;
+
+    /* Top-center: ISO week of the anchor day. */
+    int week = 1, wyear = S.pr_anchor.y, wtotal = 52;
+    pr_iso_week(S.pr_anchor.y, S.pr_anchor.m, S.pr_anchor.d, &week, &wyear, &wtotal);
+    char wtitle[40];
+    snprintf(wtitle, sizeof(wtitle), "Week %d/%d - %d AD", week, wtotal, wyear);
+    gfx_set_fonts(g, 4, body_en, saved_ar);
+    int title_lh = gfx_line_h(g);
+    gfx_text_centered(g, PP_W / 2, y, wtitle, g->colors.accent, 1);
+    y += title_lh + 6;
 
     gfx_set_fonts(g, 4, hdr_en, hdr_ar);
     int hdr_lh = gfx_line_h(g);
@@ -975,9 +1022,21 @@ static void draw_prayers(App *app, int py) {
     gfx_set_fonts(g, 4, body_en, saved_ar);
     int body_lh = gfx_line_h(g);
     int row_h = body_lh * 2 + 6;
+    int list_top = y;
+    int list_h = (py + UI_CONTENT_H) - list_top - 6;
+    if (list_h < row_h) list_h = row_h;
+    int vis_rows = list_h / row_h;
+    if (vis_rows < 1) vis_rows = 1;
+    S.pr_scroll_max = PRAY_WEEK_N > vis_rows ? PRAY_WEEK_N - vis_rows : 0;
+    S.pr_scroll = ui_clamp(S.pr_scroll, 0, S.pr_scroll_max);
+
     DateYMD today = date_today();
+    gfx_clip_set(g, table_x - 2, list_top, table_w + 4, list_h);
 
     for (int di = 0; di < PRAY_WEEK_N; di++) {
+        int row_y = list_top + (di - S.pr_scroll) * row_h;
+        if (row_y + row_h <= list_top || row_y >= list_top + list_h) continue;
+
         long j = date_to_jdn(S.pr_anchor.y, S.pr_anchor.m, S.pr_anchor.d) + di;
         int gy, gm, gd;
         date_from_jdn(j, &gy, &gm, &gd);
@@ -985,15 +1044,15 @@ static void draw_prayers(App *app, int py) {
         bool is_today = (gy == today.y && gm == today.m && gd == today.d);
 
         if (is_today) {
-            gfx_fill(g, table_x - 2, y - 1, table_w + 4, row_h - 1, g->colors.bg);
-            gfx_rect(g, table_x - 2, y - 1, table_w + 4, row_h - 1, g->colors.border);
+            gfx_fill(g, table_x - 2, row_y - 1, table_w + 4, row_h - 1, g->colors.bg);
+            gfx_rect(g, table_x - 2, row_y - 1, table_w + 4, row_h - 1, g->colors.border);
         }
 
         /* Line 1: weekday + Gregorian date (always English). */
         char dline[48];
         snprintf(dline, sizeof(dline), "%s  %s %d, %d",
                  date_weekday_name(wd), date_month_name(gm), gd, gy);
-        gfx_text(g, table_x + 2, y, dline,
+        gfx_text(g, table_x + 2, row_y, dline,
                  is_today ? g->colors.accent : g->colors.text, 1);
 
         /* Line 2: five prayer times (English digits). */
@@ -1006,7 +1065,7 @@ static void draw_prayers(App *app, int py) {
             mins[0] = pt.fajr; mins[1] = pt.sunrise; mins[2] = pt.dhuhr;
             mins[3] = pt.maghrib; mins[4] = pt.midnight;
         }
-        int ty = y + body_lh + 2;
+        int ty = row_y + body_lh + 2;
         for (int i = 0; i < cols; i++) {
             int vis = ar ? (cols - 1 - i) : i;
             int cell_x = table_x + vis * col_w;
@@ -1019,9 +1078,8 @@ static void draw_prayers(App *app, int py) {
             else
                 gfx_text_clipped(g, cell_x + 1, ty, col_w - 2, hm, g->colors.text, 1);
         }
-        y += row_h;
     }
-
+    gfx_clip_clear(g);
     gfx_set_fonts(g, saved_scale, saved_en, saved_ar);
 
     if (S.pr_jump) {
@@ -1267,11 +1325,6 @@ static void draw(App *app) {
 
 bool screen_play_needs_anim(void) {
     return S.mode == PLAY_SNAKE && !S.sn_dead && !S.sn_paused;
-}
-
-bool screen_play_blocks_tabs(void) {
-    /* Keep L1/R1 for week scroll (and avoid tab flips during Jump To). */
-    return S.mode == PLAY_PRAYERS;
 }
 
 void screen_play_register(ScreenFns *s) {

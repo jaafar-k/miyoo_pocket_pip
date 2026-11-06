@@ -299,13 +299,12 @@ void app_run(App *app) {
                 timekeep_dismiss_alert(&app->timekeep);
                 skip_update = true;
             }
-            /* L/R cycle tabs unless PLAY prayer viewer claims them for week scroll. */
-            bool play_owns_lr = (app->tab == TAB_PLAY && screen_play_blocks_tabs());
-            if (!play_owns_lr && input_pressed(&app->input, PP_KEY_L)) {
+            /* L/R cycle tabs; skip_update avoids the new tab also eating the press. */
+            if (input_pressed(&app->input, PP_KEY_L)) {
                 app->tab = (TabId)((app->tab + TAB_COUNT - 1) % TAB_COUNT);
                 skip_update = true;
             }
-            if (!play_owns_lr && input_pressed(&app->input, PP_KEY_R)) {
+            if (input_pressed(&app->input, PP_KEY_R)) {
                 app->tab = (TabId)((app->tab + 1) % TAB_COUNT);
                 skip_update = true;
             }
