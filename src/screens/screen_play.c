@@ -1,29 +1,55 @@
 /*
- * screen_play.c — Mini-games hub (ROBCO word lock, Snake, 2048, Morse).
+ * screen_play.c — Mini-games hub (ROBCO, Snake, 2048, Hadiths, Calculator, Morse).
  *
- * enter/update/draw page with an inner mode switch (menu → game). All game
- * state lives in one static S (like several components sharing a store).
- * B returns to menu. No disk I/O except Morse's temporary VKB buffer.
+ * Pattern (same as every screen):
+ *   enter()  — tab became active; reset local state
+ *   update() — handle input for the *current* inner mode
+ *   draw()   — paint chrome + that mode's UI
+ *   leave()  — tab left; flush calc / close VKB if needed
+ *
+ * Inner "routing": S.mode is which mini-app is open (menu vs a game).
+ * Think of PLAY as a parent route and each PLAY_* as a child page.
+ *
+ * Naming cheat-sheet used everywhere in this file:
+ *   S          — static file-local state (not on App; dies when process exits)
+ *   rob_*      — ROBCO terminal hacker game
+ *   sn_*       — Snake
+ *   g48_*      — "game 2048" (g48 = 2048 abbreviated)
+ *   hq_*       — hadith quotes browser
+ *   morse_*    — Morse encode/decode helper
+ *   dt         — milliseconds since last frame (from the main loop)
  */
 #include "../core/app.h"
 #include "../core/ui.h"
+#include "../core/hadith_quotes.h"
+#include "../core/utf8.h"
 
+/* Which "child page" is visible. Values after PLAY_MENU match MENU_LABELS order+1. */
 enum {
     PLAY_MENU = 0,
     PLAY_ROBCO,
     PLAY_SNAKE,
     PLAY_2048,
+    PLAY_HADITHS,
+    PLAY_CALC,
     PLAY_MORSE
 };
 
-enum { MENU_N = 4, ROBCO_WORDS = 12, ROBCO_TRIES = 4 };
+enum {
+    MENU_N = 6,          /* how many entries in the PLAY menu list */
+    ROBCO_WORDS = 12,    /* candidates shown on the ROBCO terminal */
+    ROBCO_TRIES = 4      /* wrong guesses allowed before lockout */
+};
+/* Snake playfield in *cells* (not pixels). SN_MAX = max snake body length. */
 enum { SN_W = 20, SN_H = 14, SN_MAX = SN_W * SN_H };
-enum { G2048_N = 4 };
+enum { G2048_N = 4 };    /* 4×4 board */
 
 static const char *MENU_LABELS[MENU_N] = {
     "ROBCO LOCK",
     "SNAKE",
     "2048",
+    "HADITHS",
+    "CALCULATOR",
     "MORSE"
 };
 
@@ -32,7 +58,83 @@ static const char *ROBCO_POOL[] = {
     "VAULT", "POWER", "ROBOT", "STEEL", "PIPBO", "RADIO", "FORCE",
     "LASER", "AMBER", "GREEN", "QUEST", "NOTES", "CLOCK", "HIJRI",
     "PANEL", "TERMS", "LOCKS", "CODES", "WIRES", "CHIPS", "BYTES",
-    "DRIVE", "FLASH", "SOLID", "CRISP", "BRISK", "BLAZE", "SPARK"
+    "DRIVE", "FLASH", "SOLID", "CRISP", "BRISK", "BLAZE", "SPARK",
+    "APPLE", "BEACH", "BRICK", "CLOUD", "DREAM", "EARTH", "FLAME",
+    "GHOST", "GRAPE", "GREEN", "HEART", "HOUSE", "IVORY", "JOKER",
+    "KNIFE", "LEMON", "LIGHT", "MAGIC", "NIGHT", "OCEAN", "PEACE",
+    "PIXEL", "QUIET", "RIVER", "STONE", "STORM", "TIGER", "VAPOR",
+    "WHALE", "YOUTH", "ZEBRA", "CROWN", "DRIFT", "FROST", "GLOBE",
+    "HONEY", "LASER", "METAL", "NOVEL", "ORBIT", "PRISM", "RADIO",
+    "SOLAR", "TREND", "UNITY", "VAULT", "WITCH", "AMBER", "BLAZE",
+    "CHESS", "DAISY", "EAGLE", "FAIRY", "GIANT", "HOTEL", "JOLLY",
+    "KARMA", "LUNAR", "MANGO", "NERDY", "OPERA", "PIANO", "QUEST",
+    "ROBOT", "SUGAR", "TOAST", "URBAN", "VIVID", "WITTY", "YOUNG",
+    "ZESTY", "TABBY", "ABIDE", "ACORN", "ADAPT", "ADMIT", "ADORE",
+    "AGILE", "ALERT", "ALIEN", "ALIVE", "ALLOY", "ALPHA", "AMPLE",
+    "ANGEL", "ANGRY", "APPLY", "ARENA", "ARGUE", "ARISE", "ARMOR",
+    "AROMA", "ASSET", "AUDIO", "AVOID", "AWAKE", "AWARD", "BACON",
+    "BADGE", "BAKER", "BASIC", "BATON", "BEARD", "BEAST", "BEGIN",
+    "BELLY", "BENCH", "BERRY", "BIRTH", "BLACK", "BLANK", "BLAST",
+    "BLEAK", "BLEND", "BLISS", "BLIND", "BLOCK", "BLOOM", "BOARD",
+    "BOOST", "BOUND", "BRAIN", "BRAVE", "BREAD", "BREAK", "BRIEF",
+    "BROAD", "BROWN", "BRUSH", "BUILD", "BURST", "CABIN", "CABLE",
+    "CANDY", "CANON", "CARGO", "CARRY", "CARVE", "CATCH", "CAUSE",
+    "CHAIN", "CHAIR", "CHARM", "CHASE", "CHEAP", "CHEER", "CHEST",
+    "CHIEF", "CHILD", "CHOIR", "CIVIL", "CLAIM", "CLASS", "CLEAN",
+    "CLEAR", "CLERK", "CLICK", "CLIFF", "CLIMB", "CLING", "CLOCK",
+    "CLOSE", "COACH", "COAST", "COLOR", "COMET", "CORAL", "COUNT",
+    "COURT", "COVER", "CRACK", "CRAFT", "CRANE", "CRASH", "CRAZY",
+    "CREAM", "CRIME", "CROSS", "CROWD", "CRUEL", "CURVE", "CYCLE",
+    "DAILY", "DANCE", "DEATH", "DEBUT", "DECAY", "DECOR", "DELAY",
+    "DELTA", "DEPTH", "DEVIL", "DIARY", "DIRTY", "DOUBT", "DOZEN",
+    "DRAFT", "DRAIN", "DRAMA", "DRAWN", "DRIVE", "DROVE", "DROWN",
+    "EAGER", "EARLY", "ELDER", "ELECT", "ELITE", "EMPTY", "ENEMY",
+    "ENJOY", "ENTER", "ENTRY", "EQUAL", "ERROR", "ESSAY", "EVENT",
+    "EVERY", "EXACT", "EXIST", "EXTRA", "FAITH", "FALSE", "FANCY",
+    "FATAL", "FAULT", "FAVOR", "FEAST", "FENCE", "FERRY", "FEVER",
+    "FIELD", "FINAL", "FIXED", "FLASH", "FLEET", "FLESH", "FLOAT",
+    "FLOOD", "FLOOR", "FOCUS", "FORCE", "FORGE", "FORTH", "FOUND",
+    "FRAME", "FRAUD", "FRESH", "FRONT", "FUNNY", "GAMER", "GAMMA",
+    "GIVEN", "GLASS", "GRACE", "GRADE", "GRAND", "GRANT", "GRASS",
+    "GREAT", "GROUP", "GUARD", "GUESS", "GUEST", "GUIDE", "GUILT",
+    "HABIT", "HAPPY", "HARSH", "HAVEN", "HEAVY", "HENCE", "HONOR",
+    "HORSE", "HUMAN", "HUMOR", "IDEAL", "IMAGE", "INDEX", "INNER",
+    "INPUT", "ISSUE", "JEWEL", "JOINT", "JUDGE", "JUICE", "KNOWN",
+    "LABEL", "LABOR", "LARGE", "LATER", "LAUGH", "LAYER", "LEARN",
+    "LEGAL", "LEVEL", "LIMIT", "LOCAL", "LOGIC", "LOOSE", "LUCKY",
+    "MAJOR", "MARCH", "MATCH", "MAYOR", "MEDIA", "MERIT", "MERRY",
+    "MIGHT", "MINOR", "MODEL", "MONEY", "MONTH", "MORAL", "MOTOR",
+    "MOUNT", "MOUSE", "MOUTH", "MUSIC", "NAIVE", "NERVE", "NEVER",
+    "NOBLE", "NOISE", "NORTH", "OFFER", "ORDER", "OTHER", "OUTER",
+    "OWNER", "PAINT", "PANEL", "PAPER", "PARTY", "PATCH", "PAUSE",
+    "PHASE", "PHONE", "PHOTO", "PIECE", "PILOT", "PITCH", "PLACE",
+    "PLAIN", "PLANE", "PLANT", "PLATE", "POINT", "POWER", "PRESS",
+    "PRICE", "PRIDE", "PRIME", "PRINT", "PRIOR", "PROOF", "PROUD",
+    "PULSE", "PURSE", "QUEEN", "QUICK", "QUOTE", "RAISE", "RANGE",
+    "RAPID", "REACH", "READY", "REALM", "REBEL", "REFER", "RELAX",
+    "REPLY", "RIDER", "RIGHT", "RISKY", "RIVAL", "ROUGH", "ROUND",
+    "ROUTE", "ROYAL", "RURAL", "SCALE", "SCENE", "SCOPE", "SCORE",
+    "SENSE", "SERVE", "SHAPE", "SHARE", "SHARP", "SHEEP", "SHELF",
+    "SHELL", "SHIFT", "SHINE", "SHOCK", "SHOOT", "SHORT", "SHOWN",
+    "SIGHT", "SKILL", "SLAVE", "SLEEP", "SLICE", "SLIDE", "SMALL",
+    "SMART", "SMILE", "SMOKE", "SOLID", "SOLVE", "SORRY", "SOUND",
+    "SOUTH", "SPACE", "SPARE", "SPEAK", "SPEED", "SPELL", "SPEND",
+    "SPICE", "SPIKE", "SPINE", "SPLIT", "SPOKE", "SPORT", "STAFF",
+    "STAGE", "STAKE", "STAND", "START", "STATE", "STEAM", "STEEL",
+    "STEEP", "STICK", "STILL", "STOCK", "STORE", "STORY", "STRAP",
+    "STRAW", "STUDY", "STYLE", "SUITE", "SUPER", "SWEET", "SWIFT",
+    "SWING", "TABLE", "TAKEN", "TASTE", "TEACH", "THEME", "THICK",
+    "THING", "THINK", "THIRD", "THROW", "TIGHT", "TITLE", "TODAY",
+    "TOKEN", "TOTAL", "TOUCH", "TOUGH", "TOWER", "TRACE", "TRACK",
+    "TRADE", "TRAIN", "TREAT", "TRIAL", "TRIBE", "TRICK", "TRUST",
+    "TRUTH", "TWICE", "UNDER", "UNION", "UNTIL", "UPPER", "UPSET",
+    "USAGE", "USUAL", "VALID", "VALUE", "VIDEO", "VIRUS", "VISIT",
+    "VITAL", "VOICE", "WASTE", "WATCH", "WATER", "WEIRD", "WHEAT",
+    "WHERE", "WHILE", "WHITE", "WHOLE", "WOMAN", "WORLD", "WORRY",
+    "WORTH", "WRITE", "WRONG", "YIELD", "ZONAL", "BLUSH", "CRISP",
+    "DAUNT", "ELBOW", "FLAIR", "GLOOM", "HATCH", "INLET", "JAZZY",
+    "KNEEL", "LATCH", "MIRTH", "NINJA", "OASIS", "PLUCK", "QUILT",
+    "ROAST", "SAVOR", "THORN", "VALOR", "WALTZ", "YEARN", "ZILCH"
 };
 enum { ROBCO_POOL_N = (int)(sizeof(ROBCO_POOL) / sizeof(ROBCO_POOL[0])) };
 
@@ -46,37 +148,52 @@ static const char *MORSE_09[10] = {
     ".....", "-....", "--...", "---..", "----."
 };
 
+/*
+ * All PLAY UI/game state in one blob. Only one mode's fields are "live" at a
+ * time, but we keep everything together so switching games is just S.mode = …
+ * (web analogy: one big useReducer state, not separate stores per game).
+ */
 static struct {
-    int mode;
-    int menu_sel;
-    /* ROBCO */
-    char rob_words[ROBCO_WORDS][6];
-    int rob_pass;       /* index of password */
-    int rob_sel;
-    int rob_tries;
-    int rob_likeness[ROBCO_WORDS]; /* -1 unknown, else 0..5 */
+    int mode;       /* PLAY_* which child screen is showing */
+    int menu_sel;   /* highlighted row on the menu (0..MENU_N-1) */
+
+    /* --- ROBCO (Fallout terminal) --- */
+    char rob_words[ROBCO_WORDS][6]; /* the 12 five-letter options (+ NUL) */
+    int rob_pass;                  /* which rob_words[] index is the password */
+    int rob_sel;                   /* which word the cursor is on */
+    int rob_tries;                 /* remaining wrong guesses */
+    int rob_likeness[ROBCO_WORDS];  /* -1 = not guessed yet; else # matching letters */
     bool rob_won;
     bool rob_lost;
-    /* Snake */
-    int sn_x[SN_MAX], sn_y[SN_MAX];
-    int sn_len;
-    int sn_dx, sn_dy;
-    int sn_fx, sn_fy;
+
+    /* --- Snake --- */
+    int sn_x[SN_MAX], sn_y[SN_MAX]; /* body cells; [0] = head */
+    int sn_len;                     /* how many cells are currently used */
+    int sn_dx, sn_dy;               /* velocity in cells/step: (-1/0/1, -1/0/1) */
+    int sn_fx, sn_fy;               /* food cell */
     int sn_score;
-    Uint32 sn_acc;
+    Uint32 sn_acc;                  /* ms accumulated toward the next snake_step */
     bool sn_dead;
     bool sn_paused;
-    /* 2048 */
-    int g48[G2048_N][G2048_N];
+
+    /* --- 2048 --- */
+    int g48[G2048_N][G2048_N]; /* tile values; 0 = empty */
     int g48_score;
-    bool g48_over;
-    /* Morse */
-    bool morse_enc; /* true=encode text→morse, false=decode */
-    char morse_in[128];
-    char morse_out[512];
-    bool morse_edit;
+    bool g48_over;            /* no moves left */
+
+    /* --- Morse --- */
+    bool morse_enc;     /* true: Latin→Morse; false: Morse→Latin */
+    char morse_in[128]; /* what the user typed (via VKB) */
+    char morse_out[512];/* conversion result shown on screen */
+    bool morse_edit;    /* true while waiting for VKB to finish */
+
+    /* --- Hadith browser --- */
+    int hq_filter; /* 0 = ALL speakers; 1..N = hadith_speaker_at(filter-1) */
+    int hq_idx;    /* which hadith inside the *filtered* list (not global id) */
+    int hq_scroll; /* line offset when the quote body is taller than the panel */
 } S;
 
+/* Count letters that match in the same position (Fallout "likeness" hint). */
 static int likeness(const char *a, const char *b) {
     int n = 0;
     for (int i = 0; a[i] && b[i]; i++)
@@ -84,9 +201,9 @@ static int likeness(const char *a, const char *b) {
     return n;
 }
 
-/* Fallout-style terminal: pick password among words; A guesses → likeness. */
+/* Deal a fresh ROBCO puzzle: shuffle pool → take 12 → pick one as password. */
 static void robco_start(void) {
-    /* shuffle pool indices */
+    /* Fisher–Yates shuffle of indices into ROBCO_POOL (not the strings themselves). */
     int idx[ROBCO_POOL_N];
     for (int i = 0; i < ROBCO_POOL_N; i++) idx[i] = i;
     for (int i = ROBCO_POOL_N - 1; i > 0; i--) {
@@ -95,7 +212,7 @@ static void robco_start(void) {
     }
     for (int i = 0; i < ROBCO_WORDS; i++) {
         snprintf(S.rob_words[i], 6, "%s", ROBCO_POOL[idx[i]]);
-        S.rob_likeness[i] = -1;
+        S.rob_likeness[i] = -1; /* not guessed yet */
     }
     S.rob_pass = rand() % ROBCO_WORDS;
     S.rob_sel = 0;
@@ -104,6 +221,7 @@ static void robco_start(void) {
     S.rob_lost = false;
 }
 
+/* Pick a random empty cell for food (retry a few times; fall back to 0,0). */
 static void snake_place_food(void) {
     for (int n = 0; n < 200; n++) {
         int fx = rand() % SN_W, fy = rand() % SN_H;
@@ -115,12 +233,13 @@ static void snake_place_food(void) {
     S.sn_fx = 0; S.sn_fy = 0;
 }
 
+/* Reset snake to a length-3 worm in the middle, moving right. */
 static void snake_start(void) {
     S.sn_len = 3;
-    S.sn_x[0] = SN_W / 2; S.sn_y[0] = SN_H / 2;
-    S.sn_x[1] = S.sn_x[0] - 1; S.sn_y[1] = S.sn_y[0];
-    S.sn_x[2] = S.sn_x[0] - 2; S.sn_y[2] = S.sn_y[0];
-    S.sn_dx = 1; S.sn_dy = 0;
+    S.sn_x[0] = SN_W / 2; S.sn_y[0] = SN_H / 2;           /* head */
+    S.sn_x[1] = S.sn_x[0] - 1; S.sn_y[1] = S.sn_y[0];       /* body */
+    S.sn_x[2] = S.sn_x[0] - 2; S.sn_y[2] = S.sn_y[0];       /* tail */
+    S.sn_dx = 1; S.sn_dy = 0; /* moving right */
     S.sn_score = 0;
     S.sn_acc = 0;
     S.sn_dead = false;
@@ -128,7 +247,11 @@ static void snake_start(void) {
     snake_place_food();
 }
 
-/* One grid tick: move head, grow on food, die on wall/self. */
+/*
+ * Advance the snake one cell.
+ * nx/ny = proposed head. We shift the body array tail←head, then write the new head.
+ * Eating food: bump sn_len (old tail cell stays occupied → grows) + new food.
+ */
 static void snake_step(void) {
     if (S.sn_dead || S.sn_paused) return;
     int nx = S.sn_x[0] + S.sn_dx;
@@ -136,6 +259,7 @@ static void snake_step(void) {
     if (nx < 0 || ny < 0 || nx >= SN_W || ny >= SN_H) { S.sn_dead = true; return; }
     for (int i = 0; i < S.sn_len; i++)
         if (S.sn_x[i] == nx && S.sn_y[i] == ny) { S.sn_dead = true; return; }
+    /* Shift body toward the tail end so index 0 is free for the new head. */
     for (int i = S.sn_len; i > 0; i--) {
         S.sn_x[i] = S.sn_x[i - 1];
         S.sn_y[i] = S.sn_y[i - 1];
@@ -148,8 +272,9 @@ static void snake_step(void) {
     }
 }
 
+/* Place a 2 (90%) or 4 (10%) on a random empty tile. */
 static void g48_spawn(void) {
-    int empty[G2048_N * G2048_N][2], n = 0;
+    int empty[G2048_N * G2048_N][2], n = 0; /* list of [row,col] empties */
     for (int r = 0; r < G2048_N; r++)
         for (int c = 0; c < G2048_N; c++)
             if (!S.g48[r][c]) { empty[n][0] = r; empty[n][1] = c; n++; }
@@ -158,6 +283,7 @@ static void g48_spawn(void) {
     S.g48[empty[i][0]][empty[i][1]] = (rand() % 10 == 0) ? 4 : 2;
 }
 
+/* True if any empty cell OR any two equal neighbors can still merge. */
 static bool g48_can_move(void) {
     for (int r = 0; r < G2048_N; r++)
         for (int c = 0; c < G2048_N; c++) {
@@ -173,10 +299,14 @@ static void g48_start(void) {
     S.g48_score = 0;
     S.g48_over = false;
     g48_spawn();
-    g48_spawn();
+    g48_spawn(); /* classic 2048 starts with two tiles */
 }
 
-/* Core 2048: slide/merge one line left; other dirs rotate into this. */
+/*
+ * Slide + merge one row/column toward index 0 ("left").
+ * Other directions call this after reversing/transposing into a temp line.
+ * Returns true if the line actually changed (needed to know whether to spawn).
+ */
 static bool g48_line_left(int *line) {
     int tmp[G2048_N], n = 0;
     bool changed = false;
@@ -197,13 +327,14 @@ static bool g48_line_left(int *line) {
     return changed;
 }
 
+/* dx/dy are direction of the swipe: (-1,0)=left, (1,0)=right, (0,-1)=up, (0,1)=down. */
 static void g48_move(int dx, int dy) {
     if (S.g48_over) return;
     bool moved = false;
-    if (dx < 0) { /* left */
+    if (dx < 0) { /* left — each row already faces "left" */
         for (int r = 0; r < G2048_N; r++)
             if (g48_line_left(S.g48[r])) moved = true;
-    } else if (dx > 0) { /* right */
+    } else if (dx > 0) { /* right — reverse row, slide left, reverse back */
         for (int r = 0; r < G2048_N; r++) {
             int line[G2048_N];
             for (int c = 0; c < G2048_N; c++) line[c] = S.g48[r][G2048_N - 1 - c];
@@ -231,6 +362,7 @@ static void g48_move(int dx, int dy) {
     }
 }
 
+/* Latin char → Morse string (e.g. 'A' → ".-"). Space becomes "/" (word gap). */
 static const char *morse_for_ch(char c) {
     if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
     if (c >= 'A' && c <= 'Z') return MORSE_AZ[c - 'A'];
@@ -239,6 +371,7 @@ static const char *morse_for_ch(char c) {
     return NULL;
 }
 
+/* Morse token → Latin char. Unknown codes become '?'. */
 static char ch_for_morse(const char *code) {
     for (int i = 0; i < 26; i++)
         if (strcmp(MORSE_AZ[i], code) == 0) return (char)('A' + i);
@@ -248,6 +381,7 @@ static char ch_for_morse(const char *code) {
     return '?';
 }
 
+/* Recompute morse_out from morse_in using the current enc/dec direction. */
 static void morse_refresh(void) {
     S.morse_out[0] = 0;
     if (S.morse_enc) {
@@ -283,6 +417,54 @@ static void morse_start(void) {
     S.morse_edit = false;
 }
 
+/* How many hadiths match the current speaker filter (0 = all). */
+static int hq_filtered_count(void) {
+    int total = hadith_count();
+    if (S.hq_filter <= 0) return total;
+    int want = S.hq_filter - 1;
+    int n = 0;
+    for (int i = 0; i < total; i++) {
+        const char *sp = NULL;
+        hadith_get(i, &sp, NULL);
+        if (hadith_speaker_match(want, sp)) n++;
+    }
+    return n;
+}
+
+/*
+ * fi = index into the *filtered* list (0..count-1), not the global quote id.
+ * Walks the full catalog and skips non-matching speakers until fi hits.
+ */
+static void hq_get_filtered(int fi, const char **speaker, const char **text) {
+    int total = hadith_count();
+    if (S.hq_filter <= 0) {
+        hadith_get(fi, speaker, text);
+        return;
+    }
+    int want = S.hq_filter - 1;
+    int n = 0;
+    for (int i = 0; i < total; i++) {
+        const char *sp = NULL, *tx = NULL;
+        hadith_get(i, &sp, &tx);
+        if (!hadith_speaker_match(want, sp)) continue;
+        if (n == fi) {
+            if (speaker) *speaker = sp;
+            if (text) *text = tx;
+            return;
+        }
+        n++;
+    }
+    if (speaker) *speaker = "";
+    if (text) *text = "";
+}
+
+static void hadiths_start(void) {
+    S.hq_filter = 0;
+    S.hq_idx = 0;
+    S.hq_scroll = 0;
+}
+
+/* Tab focused: seed RNG once per process, always land on the menu. */
 static void enter(App *app) {
     (void)app;
     static bool seeded;
@@ -292,16 +474,21 @@ static void enter(App *app) {
     S.menu_sel = 0;
 }
 
+/* Tab left: persist calc if open; abort Morse VKB so it doesn't stay modal. */
 static void leave(App *app) {
-    if (app->vkb.active) vkb_close(&app->vkb); /* don't leave Morse mid-edit */
+    if (S.mode == PLAY_CALC) calc_leave(app);
+    if (app->vkb.active) vkb_close(&app->vkb);
 }
 
-/* Switch "route" and reset that game's slice of S. */
-static void start_mode(int mode) {
+/* Enter a child game. `mode` is a PLAY_* value (not a menu index). */
+static void start_mode(App *app, int mode) {
+    if (S.mode == PLAY_CALC) calc_leave(app); /* leaving calc mid-session → save history */
     S.mode = mode;
     if (mode == PLAY_ROBCO) robco_start();
     else if (mode == PLAY_SNAKE) snake_start();
     else if (mode == PLAY_2048) g48_start();
+    else if (mode == PLAY_HADITHS) hadiths_start();
+    else if (mode == PLAY_CALC) calc_enter(app);
     else if (mode == PLAY_MORSE) morse_start();
 }
 
@@ -311,15 +498,67 @@ static void update_menu(App *app) {
     if (input_repeat(&app->input, PP_KEY_DOWN))
         S.menu_sel = (S.menu_sel + 1) % MENU_N;
     if (input_pressed(&app->input, PP_KEY_A) || input_pressed(&app->input, PP_KEY_START))
-        start_mode(S.menu_sel + 1); /* MENU_LABELS index → PLAY_* */
+        /* menu_sel 0..5 → PLAY_ROBCO..PLAY_MORSE (PLAY_MENU is 0, so +1). */
+        start_mode(app, S.menu_sel + 1);
 }
 
+/* calc_update returns true when the user pressed B to leave the calculator. */
+static void update_calc(App *app, Uint32 dt) {
+    if (calc_update(app, dt)) {
+        calc_leave(app);
+        S.mode = PLAY_MENU;
+    }
+}
+
+static void update_hadiths(App *app) {
+    if (input_pressed(&app->input, PP_KEY_B)) { S.mode = PLAY_MENU; return; }
+
+    int sp_n = hadith_speaker_count();
+    int filter_n = sp_n + 1; /* ALL + speakers */
+    if (input_pressed(&app->input, PP_KEY_LEFT) || input_pressed(&app->input, PP_KEY_L2)) {
+        S.hq_filter = (S.hq_filter + filter_n - 1) % filter_n;
+        S.hq_idx = 0;
+        S.hq_scroll = 0;
+    }
+    if (input_pressed(&app->input, PP_KEY_RIGHT) || input_pressed(&app->input, PP_KEY_R2)) {
+        S.hq_filter = (S.hq_filter + 1) % filter_n;
+        S.hq_idx = 0;
+        S.hq_scroll = 0;
+    }
+
+    int n = hq_filtered_count();
+    if (n <= 0) return;
+    if (S.hq_idx >= n) S.hq_idx = n - 1;
+    if (input_pressed(&app->input, PP_KEY_A) || input_pressed(&app->input, PP_KEY_START)) {
+        /* Random within the current imam filter (avoid re-picking the same when n>1). */
+        int r = rand() % n;
+        if (n > 1 && r == S.hq_idx) r = (r + 1 + rand() % (n - 1)) % n;
+        S.hq_idx = r;
+        S.hq_scroll = 0;
+        app_flash_status(app, "RANDOM");
+    }
+    if (input_repeat(&app->input, PP_KEY_UP)) {
+        S.hq_idx = (S.hq_idx + n - 1) % n;
+        S.hq_scroll = 0;
+    }
+    if (input_repeat(&app->input, PP_KEY_DOWN)) {
+        S.hq_idx = (S.hq_idx + 1) % n;
+        S.hq_scroll = 0;
+    }
+    if (input_repeat(&app->input, PP_KEY_Y)) S.hq_scroll = (S.hq_scroll > 0) ? S.hq_scroll - 1 : 0;
+    if (input_repeat(&app->input, PP_KEY_X)) S.hq_scroll++;
+}
+
+/*
+ * ROBCO words are laid out in 2 columns. rob_sel is a flat index 0..11;
+ * we convert to (col,row), move, then flatten back: sel = col * per + row.
+ */
 static void update_robco(App *app) {
     const int cols = 2;
-    const int per = (ROBCO_WORDS + cols - 1) / cols;
+    const int per = (ROBCO_WORDS + cols - 1) / cols; /* rows per column */
     if (input_pressed(&app->input, PP_KEY_B)) { S.mode = PLAY_MENU; return; }
     if (input_pressed(&app->input, PP_KEY_Y)) { robco_start(); return; }
-    if (S.rob_won || S.rob_lost) return;
+    if (S.rob_won || S.rob_lost) return; /* input frozen after win/lose (Y resets) */
     int col = S.rob_sel / per;
     int row = S.rob_sel % per;
     if (input_repeat(&app->input, PP_KEY_UP))
@@ -348,12 +587,15 @@ static void update_snake(App *app, Uint32 dt) {
     if (input_pressed(&app->input, PP_KEY_Y)) { snake_start(); return; }
     if (input_pressed(&app->input, PP_KEY_A)) { S.sn_paused = !S.sn_paused; return; }
     if (S.sn_dead) return;
-    /* no 180° reverse */
+    /* Block 180° reverse (e.g. can't go left while dx==+1) — that would self-hit next step. */
     if (input_pressed(&app->input, PP_KEY_UP) && S.sn_dy == 0) { S.sn_dx = 0; S.sn_dy = -1; }
     else if (input_pressed(&app->input, PP_KEY_DOWN) && S.sn_dy == 0) { S.sn_dx = 0; S.sn_dy = 1; }
     else if (input_pressed(&app->input, PP_KEY_LEFT) && S.sn_dx == 0) { S.sn_dx = -1; S.sn_dy = 0; }
     else if (input_pressed(&app->input, PP_KEY_RIGHT) && S.sn_dx == 0) { S.sn_dx = 1; S.sn_dy = 0; }
-    /* Fixed timestep accumulator (dt ms) — ~7 steps/sec independent of FPS. */
+    /*
+     * Fixed timestep: bank dt into sn_acc; every 140ms consume one snake_step.
+     * Keeps speed steady even if FPS hiccups (classic game-loop pattern).
+     */
     S.sn_acc += dt;
     Uint32 step = 140;
     while (S.sn_acc >= step) {
@@ -398,20 +640,24 @@ static void update_morse(App *app) {
 /* Dispatch by mode — like a nested <Routes> under the Play tab. */
 static void update(App *app, Uint32 dt) {
     switch (S.mode) {
-    case PLAY_MENU:  update_menu(app); break;
-    case PLAY_ROBCO: update_robco(app); break;
-    case PLAY_SNAKE: update_snake(app, dt); break;
-    case PLAY_2048:  update_2048(app); break;
-    case PLAY_MORSE: update_morse(app); break;
+    case PLAY_MENU:    update_menu(app); break;
+    case PLAY_ROBCO:   update_robco(app); break;
+    case PLAY_SNAKE:   update_snake(app, dt); break;
+    case PLAY_2048:    update_2048(app); break;
+    case PLAY_HADITHS: update_hadiths(app); break;
+    case PLAY_CALC:    update_calc(app, dt); break;
+    case PLAY_MORSE:   update_morse(app); break;
     }
 }
 
 static const char *hints_for_mode(void) {
     switch (S.mode) {
-    case PLAY_ROBCO: return "D-PAD:WORD  A:ENTRY  Y:RESET  B:BACK";
-    case PLAY_SNAKE: return "D-PAD:MOVE  A:PAUSE  Y:RESET  B:BACK";
-    case PLAY_2048:  return "D-PAD:SLIDE  Y:RESET  B:BACK";
-    case PLAY_MORSE: return "A:EDIT  Y:ENC/DEC  B:BACK";
+    case PLAY_ROBCO:   return "D-PAD:WORD  A:ENTRY  Y:RESET  B:BACK";
+    case PLAY_SNAKE:   return "D-PAD:MOVE  A:PAUSE  Y:RESET  B:BACK";
+    case PLAY_2048:    return "D-PAD:SLIDE  Y:RESET  B:BACK";
+    case PLAY_HADITHS: return "A:RANDOM  L/R:FILTER  UP/DN:HADITH  X/Y:SCROLL  B:BACK";
+    case PLAY_CALC:    return calc_hints();
+    case PLAY_MORSE:   return "A:EDIT  Y:ENC/DEC  B:BACK";
     default: return "UP/DN:ITEM  A:PLAY  MENU:QUIT";
     }
 }
@@ -422,8 +668,173 @@ static void draw_menu(Gfx *g, int py) {
     for (int i = 0; i < MENU_N; i++) {
         char line[40];
         snprintf(line, sizeof(line), "%d. %s", i + 1, MENU_LABELS[i]);
-        ui_draw_list_item(g, 100, py + 56 + i * 28, PP_W - 220, line, i == S.menu_sel);
+        ui_draw_list_item(g, 100, py + 48 + i * 24, PP_W - 220, line, i == S.menu_sel);
     }
+}
+
+/* Adir-safe ＜name＞ so L/R cycling reads as a filter chip (RTL mirrors brackets). */
+static size_t hq_put_cp(char *buf, size_t n, size_t pos, unsigned cp) {
+    if (pos + 1 >= n) return pos;
+    int w = utf8_put(buf + pos, n - pos, cp);
+    return (w > 0) ? pos + (size_t)w : pos;
+}
+
+static void hq_filter_chip(char *out, size_t n, const char *name) {
+    size_t p = 0;
+    out[0] = 0;
+    p = hq_put_cp(out, n, p, 0xFF1C); /* fullwidth < — Adir, mirrors in RTL */
+    p = hq_put_cp(out, n, p, ' ');
+    if (name && name[0]) {
+        size_t len = strlen(name);
+        if (p + len + 8 < n) {
+            memcpy(out + p, name, len);
+            p += len;
+            out[p] = 0;
+        }
+    }
+    p = hq_put_cp(out, n, p, ' ');
+    hq_put_cp(out, n, p, 0xFF1E); /* fullwidth > */
+}
+
+/* Soft-wrap by measured Adir/CRT pixel width (not Latin column count). */
+static const char *hq_copy_line_px(Gfx *g, const char *s, char *out, size_t out_cap, int max_w) {
+    if (!s || !out || out_cap == 0) return s;
+    size_t o = 0;
+    /* Soft break: out length to keep + input resume pointer (space excluded, Arabic ، kept). */
+    size_t brk_o = (size_t)-1;
+    const char *brk_s = NULL;
+    out[0] = 0;
+
+    while (*s) {
+        if (*s == '\n') { s++; break; }
+        if (*s == '\r') { s++; continue; }
+
+        const char *before = s;
+        unsigned cp = utf8_next(&s);
+        size_t n = (size_t)(s - before);
+        if (o + n >= out_cap) { s = before; break; }
+
+        char trial[512];
+        if (o + n + 1 > sizeof(trial)) { s = before; break; }
+        memcpy(trial, out, o);
+        memcpy(trial + o, before, n);
+        trial[o + n] = 0;
+        if (gfx_text_w(g, trial, 1) > max_w) {
+            s = before;
+            if (cp == ' ' || cp == '\t') {
+                while (*s == ' ' || *s == '\t') s++;
+                break;
+            }
+            if (brk_s) {
+                out[brk_o] = 0;
+                s = brk_s;
+                while (*s == ' ' || *s == '\t') s++;
+            }
+            break;
+        }
+
+        memcpy(out + o, before, n);
+        o += n;
+        out[o] = 0;
+        if (cp == ' ' || cp == '\t') {
+            brk_o = o - n; /* drop the space */
+            brk_s = s;
+        } else if (cp == 0x060C) { /* Arabic comma — keep on this line */
+            brk_o = o;
+            brk_s = s;
+        }
+    }
+    return s;
+}
+
+static void draw_hadith_body(Gfx *g, int x, int y, int w, int h, const char *text, int *scroll) {
+    int ar_h = 0;
+    gfx_adir_cell_px(g, NULL, &ar_h);
+    int lh = ar_h + 6;
+    int vis = h / lh;
+    if (vis < 1) vis = 1;
+
+    int nlines = 0;
+    if (text && text[0]) {
+        const char *p = text;
+        char line[512];
+        while (*p) {
+            p = hq_copy_line_px(g, p, line, sizeof(line), w);
+            nlines++;
+        }
+    }
+    int max_scroll = nlines > vis ? nlines - vis : 0;
+    int sc = scroll ? ui_clamp(*scroll, 0, max_scroll) : 0;
+    if (scroll) *scroll = sc;
+
+    gfx_clip_set(g, x, y, w, h);
+    if (!text || !text[0]) {
+        gfx_clip_clear(g);
+        return;
+    }
+
+    int dy = y - sc * lh;
+    const char *p = text;
+    for (int i = 0; i < nlines; i++) {
+        char line[512];
+        p = hq_copy_line_px(g, p, line, sizeof(line), w);
+        if (dy + lh > y && dy < y + h)
+            gfx_text_line(g, x, dy, w, line, g->colors.accent, 1);
+        dy += lh;
+    }
+    gfx_clip_clear(g);
+}
+
+static void draw_hadiths(Gfx *g, int py) {
+    const int pad = 16;
+    const int panel_x = 24;
+    const int panel_w = PP_W - 48;
+    gfx_panel(g, panel_x, py, panel_w, UI_CONTENT_H);
+
+    int n = hq_filtered_count();
+    if (n <= 0) {
+        gfx_text(g, panel_x + pad, py + 20, "No hadiths.", g->colors.dim, 1);
+        return;
+    }
+    if (S.hq_idx >= n) S.hq_idx = n - 1;
+
+    const char *sp = NULL, *tx = NULL;
+    hq_get_filtered(S.hq_idx, &sp, &tx);
+
+    int hy = py + 12;
+    /* Left: hadith index. Right: Adir ＜الكل|إمام＞ filter chip. */
+    char pos[24];
+    snprintf(pos, sizeof(pos), "%d / %d", S.hq_idx + 1, n);
+    gfx_text(g, panel_x + pad, hy, pos, g->colors.dim, 1);
+    int left_w = gfx_text_w(g, pos, 1) + 12;
+
+    const char *chip_name = (S.hq_filter <= 0) ? "الكل" : hadith_speaker_at(S.hq_filter - 1);
+    char chip[320];
+    hq_filter_chip(chip, sizeof(chip), chip_name);
+    int box_x = panel_x + pad + left_w;
+    int box_w = panel_w - pad * 2 - left_w;
+    if (box_w < 48) box_w = 48;
+    gfx_text_line(g, box_x, hy, box_w, chip, g->colors.accent, 1);
+
+    /* Under الكل, show which imam said this hadith (right-aligned Adir). */
+    int ar_h = 0;
+    gfx_adir_cell_px(g, NULL, &ar_h);
+    int by = hy + ar_h + 8;
+    if (S.hq_filter <= 0) {
+        gfx_text_line(g, panel_x + pad, by, panel_w - pad * 2,
+                      sp && sp[0] ? sp : "", g->colors.accent, 1);
+        by += ar_h + 10;
+    }
+
+    /* Quote body — full container width; wrap only when Adir pixels overflow. */
+    int bh = UI_CONTENT_H - (by - py) - 12;
+    if (bh < ar_h + 16) bh = ar_h + 16;
+    int bx = panel_x + pad;
+    int bw = panel_w - pad * 2;
+    gfx_fill(g, bx, by, bw, bh, g->colors.bg);
+    gfx_rect(g, bx, by, bw, bh, g->colors.border);
+    draw_hadith_body(g, bx + 6, by + 8, bw - 12, bh - 16,
+                     tx && tx[0] ? tx : "", &S.hq_scroll);
 }
 
 static void draw_robco(Gfx *g, int py) {
@@ -563,6 +974,8 @@ static void draw(App *app) {
     if (S.mode == PLAY_ROBCO) sub = "PLAY // ROBCO";
     else if (S.mode == PLAY_SNAKE) sub = "PLAY // SNAKE";
     else if (S.mode == PLAY_2048) sub = "PLAY // 2048";
+    else if (S.mode == PLAY_HADITHS) sub = "PLAY // HADITHS";
+    else if (S.mode == PLAY_CALC) sub = "PLAY // CALC";
     else if (S.mode == PLAY_MORSE) sub = "PLAY // MORSE";
 
     char title[48];
@@ -571,11 +984,13 @@ static void draw(App *app) {
 
     int py = UI_CONTENT_Y;
     switch (S.mode) {
-    case PLAY_MENU:  draw_menu(g, py); break;
-    case PLAY_ROBCO: draw_robco(g, py); break;
-    case PLAY_SNAKE: draw_snake(g, py); break;
-    case PLAY_2048:  draw_2048(g, py); break;
-    case PLAY_MORSE: draw_morse(g, py); break;
+    case PLAY_MENU:    draw_menu(g, py); break;
+    case PLAY_ROBCO:   draw_robco(g, py); break;
+    case PLAY_SNAKE:   draw_snake(g, py); break;
+    case PLAY_2048:    draw_2048(g, py); break;
+    case PLAY_HADITHS: draw_hadiths(g, py); break;
+    case PLAY_CALC:    calc_draw(g, py); break;
+    case PLAY_MORSE:   draw_morse(g, py); break;
     }
 }
 

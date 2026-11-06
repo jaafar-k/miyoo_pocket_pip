@@ -88,21 +88,52 @@ int utf8_count(const char *s) {
     return n;
 }
 
+static int is_wrap_space(unsigned cp) {
+    return cp == ' ' || cp == '\t';
+}
+
 const char *utf8_copy_line(const char *s, char *out, size_t out_cap, int max_cols) {
     if (!s || !out || out_cap == 0) return s;
     size_t o = 0;
     int cols = 0;
+    /* Last space glyph: out byte index of the space, input pointer at that space. */
+    size_t last_space_o = (size_t)-1;
+    const char *last_space_s = NULL;
     out[0] = 0;
-    while (*s && cols < max_cols) {
+
+    while (*s) {
         if (*s == '\n') {
             s++;
             break;
         }
         if (*s == '\r') { s++; continue; }
+
+        /* Line is full — soft-wrap at last space so the next word stays intact. */
+        if (cols >= max_cols) {
+            if (*s == ' ' || *s == '\t') {
+                while (*s == ' ' || *s == '\t') s++;
+                break;
+            }
+            if (last_space_s) {
+                out[last_space_o] = 0;
+                s = last_space_s;
+                utf8_next(&s); /* consume the wrap space */
+                while (*s == ' ' || *s == '\t') s++;
+            }
+            break;
+        }
+
         const char *before = s;
-        utf8_next(&s);
+        unsigned cp = utf8_next(&s);
         size_t n = (size_t)(s - before);
-        if (o + n >= out_cap) break;
+        if (o + n >= out_cap) {
+            s = before;
+            break;
+        }
+        if (is_wrap_space(cp)) {
+            last_space_o = o;
+            last_space_s = before;
+        }
         memcpy(out + o, before, n);
         o += n;
         out[o] = 0;

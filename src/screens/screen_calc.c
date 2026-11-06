@@ -1,9 +1,15 @@
 /*
- * screen_calc.c — Simple 5×4 keypad calculator + persistent history.
+ * screen_calc.c — 5×4 keypad calculator + history (opened from PLAY, not a tab).
  *
- * enter/update/draw page. Two-register model: acc + op + display (like a
- * tiny Redux store). `fresh` means the next digit replaces display (after
- * an operator). X toggles a history overlay; leave() writes history file.
+ * Mental model of a pocket calculator:
+ *   display  — what you see / are typing ("12.5")
+ *   acc      — left-hand operand remembered after you press + − * /
+ *   op       — that pending operator (0 means "none yet")
+ *   fresh    — after an operator (or =), the next digit *replaces* display
+ *              instead of appending (so 12 + 3 doesn't become 123)
+ *
+ * pad_r/pad_c — D-pad cursor on the on-screen key grid PAD[][].
+ * Public API for PLAY: calc_enter / calc_update / calc_leave / calc_hints / calc_draw.
  */
 #include "../core/app.h"
 #include "../core/ui.h"
@@ -11,13 +17,13 @@
 static struct {
     char display[64];
     double acc;
-    char op; /* 0, + - * / */
-    bool fresh; /* next digit replaces display instead of appending */
+    char op; /* '\0', '+', '-', '*', '/' */
+    bool fresh;
     bool show_history;
     char history[PP_MAX_HISTORY][64];
     int hist_count;
     int hist_sel;
-    int pad_r, pad_c; /* cursor on the 5x4 pad */
+    int pad_r, pad_c;
 } S;
 
 static const char *PAD[5][4] = {
@@ -132,18 +138,19 @@ static void press_key(const char *k) {
     else strncat(S.display, k, sizeof(S.display) - strlen(S.display) - 1);
 }
 
-static void enter(App *app) {
+void calc_enter(App *app) {
     memset(&S, 0, sizeof(S));
     snprintf(S.display, sizeof(S.display), "0");
     S.fresh = true;
     load_history(app);
 }
 
-static void leave(App *app) {
-    save_history(app); /* persist expression log on tab leave */
+void calc_leave(App *app) {
+    save_history(app); /* persist expression log on exit */
 }
 
-static void update(App *app, Uint32 dt) {
+/* Returns true when B should pop back to the PLAY menu. */
+bool calc_update(App *app, Uint32 dt) {
     (void)dt;
     /* History overlay is a modal sub-mode — early return until dismissed. */
     if (S.show_history) {
@@ -164,12 +171,13 @@ static void update(App *app, Uint32 dt) {
                 S.show_history = false;
             }
         }
-        return;
+        return false;
     }
+    if (input_pressed(&app->input, PP_KEY_B)) return true;
     if (input_pressed(&app->input, PP_KEY_X)) {
         S.show_history = true;
         S.hist_sel = S.hist_count > 0 ? S.hist_count - 1 : 0;
-        return;
+        return false;
     }
     /* D-pad moves pad cursor; A presses the highlighted key (Y = Clear). */
     if (input_pressed(&app->input, PP_KEY_Y)) press_key("C");
@@ -178,12 +186,15 @@ static void update(App *app, Uint32 dt) {
     if (input_repeat(&app->input, PP_KEY_LEFT)) S.pad_c = (S.pad_c + 3) % 4;
     if (input_repeat(&app->input, PP_KEY_RIGHT)) S.pad_c = (S.pad_c + 1) % 4;
     if (input_pressed(&app->input, PP_KEY_A)) press_key(PAD[S.pad_r][S.pad_c]);
+    return false;
 }
 
-static void draw(App *app) {
-    Gfx *g = &app->gfx;
-    ui_draw_chrome(g, "POCKETPIP // CALC", app->tab, app->status_clock, app_tab_hints(app->tab));
-    int py = UI_CONTENT_Y;
+const char *calc_hints(void) {
+    if (S.show_history) return "UP/DN:ITEM  A:USE  B/X:CLOSE";
+    return "D-PAD:MOVE  A:KEY  Y:CLEAR  X:HISTORY  B:BACK";
+}
+
+void calc_draw(Gfx *g, int py) {
     gfx_panel(g, 80, py, PP_W - 160, UI_CONTENT_H);
 
     if (S.show_history) {
@@ -221,10 +232,3 @@ static void draw(App *app) {
         }
     }
 }
-
-void screen_calc_register(ScreenFns *s) {
-    s->enter = enter;
-    s->leave = leave;
-    s->update = update;
-    s->draw = draw;
-} /* ScreenFns vtable */

@@ -16,10 +16,9 @@ const char *app_tab_hints(TabId tab) {
     switch (tab) {
     case TAB_TIME: return "L/R:TAB  Y:MODE  A:ACTION  X:LAP/ADD  START:DISMISS  MENU:QUIT";
     case TAB_CAL: return "L/R:MONTH  Y:G/H  X:JUMP  A:JOURNAL  MENU:QUIT";
-    case TAB_JOURNAL: return "A:EDIT  X:SEARCH  Y:TODAY  L/R:DAY  MENU:QUIT";
+    case TAB_JOURNAL: return "A:EDIT  X:SEARCH  SELECT:ENTRIES  Y:TODAY  L/R:DAY  MENU:QUIT";
     case TAB_NOTES: return "L2:PIN  R2:GRP  L/R:FILTER  Y:NEW  SELECT:DEL";
     case TAB_QUESTS: return "A:TOGGLE  Y:NEW  X:EDIT  R2:DUE  SELECT:DEL  L/R:TAB";
-    case TAB_CALC: return "D-PAD:MOVE  A:KEY  Y:CLEAR  X:HISTORY  MENU:QUIT";
     case TAB_PLAY: return "UP/DN:ITEM  A:PLAY  B:BACK  MENU:QUIT";
     case TAB_SYSTEM: return "UP/DN:ITEM  L/R:VALUE  A:APPLY  MENU:QUIT";
     default: return "MENU:QUIT";
@@ -95,7 +94,6 @@ bool app_init(App *app, const char *argv0) {
     screen_journal_register(&app->screens[TAB_JOURNAL]);
     screen_notes_register(&app->screens[TAB_NOTES]);
     screen_quests_register(&app->screens[TAB_QUESTS]);
-    screen_calc_register(&app->screens[TAB_CALC]);
     screen_play_register(&app->screens[TAB_PLAY]);
     screen_system_register(&app->screens[TAB_SYSTEM]);
 

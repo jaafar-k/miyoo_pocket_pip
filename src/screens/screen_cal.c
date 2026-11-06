@@ -1,9 +1,18 @@
 /*
- * screen_cal.c — Month calendar with Gregorian/Hijri toggle + prayer footer.
+ * screen_cal.c — Month calendar (Gregorian or Hijri) + prayer footer.
  *
- * enter/update/draw page pattern. Selection syncs to app->focus_date so
- * Journal can open the same day (shared "context" like a global store).
- * jump_mode is a modal overlay for Y/M/D quick jump.
+ * Two date spaces exist at once — don't confuse them:
+ *   S.view_y/m + S.sel_d  — what the grid is showing (G OR H depending on hijri_view)
+ *   app->focus_date       — always Gregorian; shared with JOURNAL
+ *
+ * sync_sel_to_focus()  view ← focus   (open CAL on the journal's day)
+ * focus_from_sel()     focus ← view   (after moving cursor / changing month)
+ *
+ * Naming:
+ *   hijri_view   — true → draw an Islamic month grid; false → Gregorian
+ *   jump_* / jy  — "go to date" modal (X); jy/jm/jd are the typed fields
+ *   hy,hm,hd     — Hijri year/month/day out-params
+ *   gy,gm,gd     — Gregorian out-params
  */
 #include "../core/app.h"
 #include "../core/ui.h"
@@ -11,15 +20,15 @@
 #include "../core/pray_times.h"
 
 static struct {
-    int view_y, view_m; /* month being viewed (Gregorian, or Hijri if hijri_view) */
-    bool hijri_view;
-    int sel_d;          /* selected day-of-month in current view */
-    bool jump_mode;     /* modal: edit Y/M/D then A to go */
-    int jump_field;     /* 0=y 1=m 2=d */
-    int jy, jm, jd;     /* jump editor working copy */
+    int view_y, view_m; /* year/month of the grid (calendar system = hijri_view) */
+    bool hijri_view;    /* Y toggles; false until user asks for Hijri */
+    int sel_d;          /* highlighted day 1..28..30 inside that month */
+    bool jump_mode;     /* true while the jump-to-date overlay has input */
+    int jump_field;     /* which digit group is selected: 0=year 1=month 2=day */
+    int jy, jm, jd;     /* working values inside the jump overlay */
 } S;
 
-/* Resolve Hijri y/m/d for a day cell in the current view */
+/* For grid cell `day`, what Hijri Y/M/D does that represent? (for event dots). */
 static void cell_hijri_ymd(App *app, int day, int *hy, int *hm, int *hd) {
     if (S.hijri_view) {
         *hy = S.view_y;
@@ -35,7 +44,7 @@ static void cell_hijri_md(App *app, int day, int *hm, int *hd) {
     cell_hijri_ymd(app, day, &hy, hm, hd);
 }
 
-/* Pull UI selection from shared focus_date (Hijri view converts first). */
+/* view/sel ← app->focus_date (convert to Hijri numbers if we're in Hijri view). */
 static void sync_sel_to_focus(App *app) {
     if (S.hijri_view) {
         int hy, hm, hd;
@@ -48,7 +57,7 @@ static void sync_sel_to_focus(App *app) {
     }
 }
 
-/* Push selection back into focus_date (always stored as Gregorian). */
+/* app->focus_date ← view/sel. Always writes Gregorian so JOURNAL can open files. */
 static void focus_from_sel(App *app) {
     if (S.hijri_view) {
         int gy, gm, gd;
@@ -61,12 +70,14 @@ static void focus_from_sel(App *app) {
     }
 }
 
+/* How many day cells this month has (29/30 Hijri or 28..31 Gregorian). */
 static int days_in_view(App *app) {
     (void)app;
     if (S.hijri_view) return hijri_days_in_month(S.view_y, S.view_m);
     return date_days_in_month(S.view_y, S.view_m);
 }
 
+/* Weekday of day 1 of the viewed month (0=Sun) — for left-padding the grid. */
 static int first_weekday(App *app) {
     if (S.hijri_view) {
         int gy, gm, gd;

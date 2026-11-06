@@ -1,9 +1,19 @@
 /*
  * screen_quests.c — Tasks with optional due dates (ACTIVE / COMPLETE tabs).
  *
- * enter/update/draw page. Persisted via storage_save/load_quests. Mode enum
- * is a mini state machine (list → confirm-delete / due editor). Title
- * create/edit uses VKB (finish_vkb). A toggles done → item moves tabs.
+ * Same view[] pattern as notes:
+ *   quests[] = full file contents
+ *   view[]   = indices of quests that belong to the current sub-tab
+ *   sel      = row in view[]; sel_abs() → index in quests[]
+ *
+ * Naming:
+ *   tab          — 0 = ACTIVE (not done), 1 = COMPLETE (done)
+ *   title_buf    — VKB buffer for new/rename
+ *   creating     — VKB commit should append a quest vs overwrite title
+ *   due_on       — in due editor: 1 = has a due date, 0 = clear due
+ *   ey,em,ed     — due editor's year/month/day working copy
+ *   edit_field   — which due-editor slot is focused (on/y/m/d)
+ *   edit_qi      — quests[] index being edited (stable even if view[] rebuilds)
  */
 #include "../core/app.h"
 #include "../core/ui.h"
@@ -14,23 +24,21 @@ typedef enum {
     QM_EDIT_DUE
 } QuestsMode;
 
-/* Sub-tabs: 0=ACTIVE, 1=COMPLETE */
 static struct {
     QuestsMode mode;
     Quest quests[PP_MAX_QUESTS];
     int count;
-    int view[PP_MAX_QUESTS]; /* filtered/sorted indices into quests[] */
+    int view[PP_MAX_QUESTS];
     int vcount;
     int sel;
     int tab; /* 0 active, 1 complete */
     char title_buf[PP_MAX_QUEST_TITLE];
     bool creating;
     bool awaiting_vkb;
-    /* Due editor */
     int due_on;
     int ey, em, ed;
     int edit_field; /* 0=on 1=y 2=m 3=d */
-    int edit_qi; /* absolute index into quests[] while editing due */
+    int edit_qi;
 } S;
 
 static Quest *sel_quest(void) {
@@ -40,6 +48,7 @@ static Quest *sel_quest(void) {
     return &S.quests[i];
 }
 
+/* Absolute index into quests[] for the highlighted row (−1 if none). */
 static int sel_abs(void) {
     if (S.sel < 0 || S.sel >= S.vcount) return -1;
     int i = S.view[S.sel];

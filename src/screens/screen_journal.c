@@ -1,9 +1,15 @@
 /*
  * screen_journal.c — One plain-text entry per Gregorian day.
  *
- * enter/update/draw page. Shares app->focus_date with CAL (like a global
- * store). VKB edits S.text in place; dirty + leave()/day-shift persist to
- * data/journal/YYYY-MM-DD.txt. X opens search across all journal files.
+ * Which day? app->focus_date (shared with CAL). File path is derived:
+ *   data/journal/YYYY-MM-DD.txt
+ *
+ * Naming:
+ *   text / path / dirty / scroll — the open entry
+ *   search_mode  — X: substring search across all journal files
+ *   browse_mode  — SELECT: pick from days that already have content
+ *   results[]    — filenames (or day labels) shown in those list modes
+ *   result_sel   — highlight in that list
  */
 #include "../core/app.h"
 #include "../core/ui.h"
@@ -11,16 +17,19 @@
 #include <windows.h>
 #endif
 
+enum { JR_MAX = 128 }; /* max search/browse hits kept in memory */
+
 static struct {
     char text[PP_MAX_TEXT];
     char path[PP_MAX_PATH];
-    bool dirty;          /* unsaved edits since last load/save */
+    bool dirty;
     bool search_mode;
+    bool browse_mode;
     char query[PP_MAX_SEARCH];
-    char results[32][PP_MAX_NAME];
+    char results[JR_MAX][PP_MAX_NAME];
     int result_count;
     int result_sel;
-    int scroll;          /* line scroll for ui_draw_text_body */
+    int scroll;
 } S;
 
 static void load_day(App *app) {
@@ -44,6 +53,32 @@ static void shift_day(App *app, int delta) {
     long j = date_to_jdn(app->focus_date.y, app->focus_date.m, app->focus_date.d) + delta;
     date_from_jdn(j, &app->focus_date.y, &app->focus_date.m, &app->focus_date.d);
     load_day(app);
+}
+
+static bool text_has_content(const char *s) {
+    if (!s) return false;
+    for (; *s; s++) {
+        if (!isspace((unsigned char)*s)) return true;
+    }
+    return false;
+}
+
+static int cmp_entry_name(const void *a, const void *b) {
+    return strcmp((const char *)a, (const char *)b);
+}
+
+/* Prefer selecting the entry matching focus_date (or nearest older). */
+static void select_near_focus(App *app) {
+    char want[PP_MAX_NAME];
+    snprintf(want, sizeof(want), "%04d-%02d-%02d.txt",
+             app->focus_date.y, app->focus_date.m, app->focus_date.d);
+    S.result_sel = 0;
+    for (int i = 0; i < S.result_count; i++) {
+        int c = strcmp(S.results[i], want);
+        if (c == 0) { S.result_sel = i; return; }
+        if (c < 0) S.result_sel = i;
+        else return;
+    }
 }
 
 static void enter(App *app) {
@@ -72,7 +107,7 @@ static void run_search(App *app) {
         snprintf(path, sizeof(path), "%s\\%s", app->storage.journal, fd.cFileName);
         if (!storage_read_file(path, body, sizeof(body))) continue;
         if (!strstr(body, S.query) && !strstr(fd.cFileName, S.query)) continue;
-        if (S.result_count >= 32) break;
+        if (S.result_count >= JR_MAX) break;
         snprintf(S.results[S.result_count++], PP_MAX_NAME, "%s", fd.cFileName);
     } while (FindNextFileA(h, &fd));
     FindClose(h);
@@ -87,11 +122,56 @@ static void run_search(App *app) {
         snprintf(path, sizeof(path), "%s/%s", app->storage.journal, ent->d_name);
         if (!storage_read_file(path, body, sizeof(body))) continue;
         if (!strstr(body, S.query) && !strstr(ent->d_name, S.query)) continue;
-        if (S.result_count >= 32) break;
+        if (S.result_count >= JR_MAX) break;
         snprintf(S.results[S.result_count++], PP_MAX_NAME, "%s", ent->d_name);
     }
     closedir(d);
 #endif
+    if (S.result_count > 1)
+        qsort(S.results, (size_t)S.result_count, PP_MAX_NAME, cmp_entry_name);
+}
+
+/* All non-empty journal days, oldest → newest. */
+static void run_browse(App *app) {
+    S.result_count = 0;
+    S.result_sel = 0;
+#ifdef _WIN32
+    char pattern[PP_MAX_PATH];
+    snprintf(pattern, sizeof(pattern), "%s\\*.txt", app->storage.journal);
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        size_t len = strlen(fd.cFileName);
+        if (len < 5 || strcmp(fd.cFileName + len - 4, ".txt") != 0) continue;
+        char path[PP_MAX_PATH], body[PP_MAX_TEXT];
+        snprintf(path, sizeof(path), "%s\\%s", app->storage.journal, fd.cFileName);
+        if (!storage_read_file(path, body, sizeof(body))) continue;
+        if (!text_has_content(body)) continue;
+        if (S.result_count >= JR_MAX) break;
+        snprintf(S.results[S.result_count++], PP_MAX_NAME, "%s", fd.cFileName);
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+#else
+    DIR *d = opendir(app->storage.journal);
+    if (!d) return;
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        size_t len = strlen(ent->d_name);
+        if (len < 5 || strcmp(ent->d_name + len - 4, ".txt") != 0) continue;
+        char path[PP_MAX_PATH], body[PP_MAX_TEXT];
+        snprintf(path, sizeof(path), "%s/%s", app->storage.journal, ent->d_name);
+        if (!storage_read_file(path, body, sizeof(body))) continue;
+        if (!text_has_content(body)) continue;
+        if (S.result_count >= JR_MAX) break;
+        snprintf(S.results[S.result_count++], PP_MAX_NAME, "%s", ent->d_name);
+    }
+    closedir(d);
+#endif
+    if (S.result_count > 1)
+        qsort(S.results, (size_t)S.result_count, PP_MAX_NAME, cmp_entry_name);
+    select_near_focus(app);
 }
 
 static void open_result(App *app) {
@@ -102,6 +182,7 @@ static void open_result(App *app) {
         app->focus_date.y = y; app->focus_date.m = m; app->focus_date.d = d;
         load_day(app);
         S.search_mode = false;
+        S.browse_mode = false;
     }
 }
 
@@ -139,12 +220,20 @@ static void update(App *app, Uint32 dt) {
         app->vkb.cancelled = false;
     }
 
-    /* Search-results sub-mode eats D-pad / A / B before day navigation. */
-    if (S.search_mode && S.result_count > 0) {
-        if (input_repeat(&app->input, PP_KEY_UP)) S.result_sel = ui_clamp(S.result_sel - 1, 0, S.result_count - 1);
-        if (input_repeat(&app->input, PP_KEY_DOWN)) S.result_sel = ui_clamp(S.result_sel + 1, 0, S.result_count - 1);
-        if (input_pressed(&app->input, PP_KEY_A)) open_result(app);
-        if (input_pressed(&app->input, PP_KEY_B)) S.search_mode = false;
+    /* Search / browse list sub-modes eat D-pad / A / B before day navigation. */
+    if ((S.search_mode || S.browse_mode) && !app->vkb.active) {
+        if (S.result_count > 0) {
+            if (input_repeat(&app->input, PP_KEY_UP))
+                S.result_sel = ui_clamp(S.result_sel - 1, 0, S.result_count - 1);
+            if (input_repeat(&app->input, PP_KEY_DOWN))
+                S.result_sel = ui_clamp(S.result_sel + 1, 0, S.result_count - 1);
+            if (input_pressed(&app->input, PP_KEY_A)) open_result(app);
+        }
+        if (input_pressed(&app->input, PP_KEY_B) ||
+            (S.browse_mode && input_pressed(&app->input, PP_KEY_SELECT))) {
+            S.search_mode = false;
+            S.browse_mode = false;
+        }
         return;
     }
 
@@ -165,12 +254,20 @@ static void update(App *app, Uint32 dt) {
     /* X: search query VKB, then run_search on done. */
     if (input_pressed(&app->input, PP_KEY_X)) {
         S.search_mode = true;
+        S.browse_mode = false;
         S.query[0] = 0;
         S.result_count = 0;
         app->vkb.done = false;
         app->vkb.cancelled = false;
         vkb_open(&app->vkb, "SEARCH JOURNAL", S.query, sizeof(S.query));
         was_vkb = true;
+    }
+    /* SELECT: browse only days that have non-empty entries. */
+    if (input_pressed(&app->input, PP_KEY_SELECT)) {
+        save_day(app);
+        S.search_mode = false;
+        S.browse_mode = true;
+        run_browse(app);
     }
     if (input_repeat(&app->input, PP_KEY_UP)) S.scroll = ui_clamp(S.scroll - 1, 0, 500);
     if (input_repeat(&app->input, PP_KEY_DOWN)) S.scroll = ui_clamp(S.scroll + 1, 0, 500);
@@ -236,18 +333,36 @@ static void draw(App *app) {
     }
     if (body_h < lh) body_h = lh;
 
-    if (S.search_mode) {
+    if (S.search_mode || S.browse_mode) {
         gfx_clip_set(g, cx, body_top, cw, body_h);
-        gfx_text(g, cx, body_top, "SEARCH RESULTS", g->colors.dim, 1);
+        const char *label = S.browse_mode ? "ENTRIES" : "SEARCH RESULTS";
+        gfx_text(g, cx, body_top, label, g->colors.dim, 1);
         if (S.result_count == 0) {
-            gfx_text(g, cx, body_top + lh + 4, S.query[0] ? "No matches." : "Enter a query.", g->colors.text, 1);
+            const char *empty = S.browse_mode
+                ? "No journal entries yet."
+                : (S.query[0] ? "No matches." : "Enter a query.");
+            gfx_text(g, cx, body_top + lh + 4, empty, g->colors.text, 1);
         } else {
-            int vis = body_h / lh;
+            char meta[32];
+            snprintf(meta, sizeof(meta), "%d", S.result_count);
+            int mw = gfx_text_w(g, meta, 1);
+            gfx_text(g, cx + cw - mw, body_top, meta, g->colors.dim, 1);
+
+            int list_top = body_top + lh + 4;
+            int list_h = body_h - (lh + 4);
+            int vis = list_h / lh;
             if (vis < 1) vis = 1;
             int start = S.result_sel - vis + 1;
             if (start < 0) start = 0;
             for (int i = start; i < S.result_count && i < start + vis; i++) {
-                ui_draw_list_item(g, cx, body_top + (i - start) * lh, cw - 8, S.results[i], i == S.result_sel);
+                /* Strip .txt for a cleaner date label. */
+                char label_line[PP_MAX_NAME];
+                snprintf(label_line, sizeof(label_line), "%s", S.results[i]);
+                size_t n = strlen(label_line);
+                if (n > 4 && strcmp(label_line + n - 4, ".txt") == 0)
+                    label_line[n - 4] = 0;
+                ui_draw_list_item(g, cx, list_top + (i - start) * lh, cw - 8,
+                                  label_line, i == S.result_sel);
             }
         }
         gfx_clip_clear(g);

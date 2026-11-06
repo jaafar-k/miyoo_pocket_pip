@@ -1,9 +1,16 @@
 /*
  * screen_system.c — Settings form (theme, fonts, Hijri, location, backup…).
  *
- * enter/update/draw page. SysItem rows are like controlled form fields:
- * L/R (or A) mutates app->settings, then app_apply_theme / app_save_settings.
- * Flags edit_hijri / confirm_backup / show_controls open modal overlays.
+ * Values live in app->settings (saved to settings.cfg). This file only owns
+ * which row is selected and whether a modal is open.
+ *
+ * SysItem = one settings row. Order in the enum ≈ order on screen.
+ * S.sel = highlighted SysItem; S.scroll = list window when there are many rows.
+ *
+ * Modals (mutually exclusive in practice):
+ *   show_controls  — button legend overlay
+ *   edit_hijri     — type a manual Hijri anchor date (ey/em/ed)
+ *   confirm_backup — "really copy data/?" prompt
  */
 #include "../core/app.h"
 #include "../core/ui.h"
@@ -11,16 +18,16 @@
 typedef enum {
     SYS_THEME = 0,
     SYS_FONT,
-    SYS_FONT_EN,
+    SYS_FONT_EN,   /* only meaningful when font_size == 4 (custom) */
     SYS_FONT_AR,
     SYS_SCAN,
     SYS_VIGNETTE,
-    SYS_SECONDS,
+    SYS_SECONDS,   /* show seconds on the status clock */
     SYS_HIJRI_ENABLE,
     SYS_HIJRI_LANG,
-    SYS_HIJRI_MODE,
-    SYS_HIJRI_OFFSET,
-    SYS_HIJRI_DATE,
+    SYS_HIJRI_MODE,   /* AUTO vs MANUAL */
+    SYS_HIJRI_OFFSET, /* AUTO day tweak −3..+3 */
+    SYS_HIJRI_DATE,   /* opens manual anchor editor */
     SYS_LAT,
     SYS_LON,
     SYS_TZ,
@@ -32,32 +39,33 @@ typedef enum {
     SYS_COUNT
 } SysItem;
 
+/* font_size 4 = "custom" → EN/AR px rows become editable. */
 static int font_custom(const App *app) { return app->settings.font_size >= 4; }
 
+/* When using a preset (1..3), overwrite en_px/ar_px from the preset table. */
 static void sync_font_px(App *app) {
     if (app->settings.font_size <= 3)
         settings_font_preset_px(app->settings.font_size,
                                 &app->settings.font_en_px, &app->settings.font_ar_px);
 }
 
-/* Clamp and nudge lat/lon; fine=0.01°, coarse=0.1°. */
+/* dir = +1/−1 from L/R; step is degrees. */
 static void nudge_coord(double *v, double dir, double step, double lo, double hi) {
     *v += dir * step;
     if (*v < lo) *v = lo;
     if (*v > hi) *v = hi;
 }
 
-/* UI-only state; the real settings live in app->settings (persisted). */
 static struct {
-    int sel;
-    int scroll;
-    int ctrl_scroll;
-    bool show_controls;   /* controls help overlay */
-    bool edit_hijri;      /* manual Hijri date modal */
-    bool confirm_backup;  /* backup confirm dialog */
-    int edit_field; /* 0=y 1=m 2=d */
-    int ey, em, ed;
-    char last_backup[48]; /* stamp shown after success, or empty */
+    int sel;              /* SysItem currently highlighted */
+    int scroll;           /* first visible row when list is taller than the panel */
+    int ctrl_scroll;      /* scroll inside the controls help overlay */
+    bool show_controls;
+    bool edit_hijri;
+    bool confirm_backup;
+    int edit_field;       /* 0=y 1=m 2=d inside Hijri date modal */
+    int ey, em, ed;       /* Hijri date modal working copy */
+    char last_backup[48]; /* stamp string after a successful backup */
 } S;
 
 static int hijri_on(const App *app) { return app->settings.hijri_enabled; }
@@ -322,7 +330,7 @@ static void draw(App *app) {
             "SELECT        Delete note/quest/alarm / VKB EN↔AR",
             "VKB           A:key X:space Y:del L2:shift",
             "VKB           L1/R1:cursor  edges wrap",
-            "Y on TIME     Clock/SW/CD/Alarm modes",
+            "Y on TODAY    Clock/SW/CD/Alarm modes",
             "A on QUEST    Toggle quest complete",
             "L2 / R2       Cal month / Notes / Quest due",
             "SELECT+L/R    Fine-tune lat/lon (0.01)",

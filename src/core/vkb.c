@@ -62,6 +62,7 @@ static const int AR_LEN[] = { 10, 12, 11, 10, 2 };
 static const int AR_OFF_HALF[] = { 0, 0, 1, 1, 0 }; /* phone-style stagger */
 static const int NROWS = 5;
 
+/* Open modal keyboard editing `target` (must stay alive while active). Keeps lang. */
 void vkb_open(Vkb *v, const char *title, char *target, size_t capacity) {
     VkbLang keep = v->lang;
     memset(v, 0, sizeof(*v));
@@ -70,7 +71,7 @@ void vkb_open(Vkb *v, const char *title, char *target, size_t capacity) {
     v->preview = true;
     v->target = target;
     v->capacity = capacity;
-    v->cursor = strlen(target);
+    v->cursor = strlen(target); /* start at end of existing text */
     v->row = 1;
     v->col = 0;
     if (title) snprintf(v->title, sizeof(v->title), "%s", title);
@@ -78,7 +79,7 @@ void vkb_open(Vkb *v, const char *title, char *target, size_t capacity) {
 
 void vkb_open_body(Vkb *v, const char *title, char *target, size_t capacity) {
     vkb_open(v, title, target, capacity);
-    v->preview = false;
+    v->preview = false; /* screen already draws the text + caret */
 }
 
 void vkb_close(Vkb *v) {
@@ -89,10 +90,12 @@ static int row_len(const Vkb *v, int row) {
     return v->lang == VKB_LANG_AR ? AR_LEN[row] : EN_LEN[row];
 }
 
+/* Horizontal stagger in half-key units (phone QWERTY indent). */
 static int row_off_half(const Vkb *v, int row) {
     return v->lang == VKB_LANG_AR ? AR_OFF_HALF[row] : EN_OFF_HALF[row];
 }
 
+/* After changing rows, col may be past the end of a shorter row. */
 static void clamp_col(Vkb *v) {
     int rl = row_len(v, v->row);
     if (v->col >= rl) v->col = rl - 1;
@@ -129,17 +132,20 @@ static void nav_down(Vkb *v) {
     clamp_col(v);
 }
 
+/* Insert Unicode codepoint at cursor as UTF-8 bytes; advance cursor by byte length. */
 static void insert_utf8(Vkb *v, unsigned cp) {
     char tmp[8];
     int n = utf8_put(tmp, sizeof(tmp), cp);
     if (n <= 0) return;
     size_t len = strlen(v->target);
     if (len + (size_t)n >= v->capacity) return;
+    /* Make a hole at cursor, copy encoded bytes in, leave the trailing NUL. */
     memmove(v->target + v->cursor + (size_t)n, v->target + v->cursor, len - v->cursor + 1);
     memcpy(v->target + v->cursor, tmp, (size_t)n);
     v->cursor += (size_t)n;
 }
 
+/* Delete one codepoint before cursor (may be 1–4 bytes). */
 static void backspace(Vkb *v) {
     if (v->cursor == 0) return;
     size_t prev = utf8_prev_off(v->target, v->cursor);
@@ -159,6 +165,7 @@ static void cursor_right(Vkb *v) {
     v->cursor = (size_t)(p - v->target);
 }
 
+/* Codepoint for the currently highlighted key (respects lang + shift). */
 static unsigned key_cp(const Vkb *v) {
     int r = v->row, c = v->col;
     if (v->lang == VKB_LANG_AR) {
@@ -173,6 +180,7 @@ static unsigned key_cp(const Vkb *v) {
     return (unsigned char)ch;
 }
 
+/* Returns true if still active after handling this frame's input. */
 bool vkb_update(Vkb *v, const InputState *in) {
     if (!v->active) return false;
     if (input_pressed(in, PP_KEY_MENU) || input_pressed(in, PP_KEY_B)) {

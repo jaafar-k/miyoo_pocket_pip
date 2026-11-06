@@ -26,8 +26,10 @@ size_t utf8_prev_off(const char *start, size_t cur);
 /* Count Unicode codepoints (not bytes). */
 int utf8_count(const char *s);
 
-/* Copy up to max_cols codepoints (or until newline) into out.
- * Returns pointer past consumed input. Newline is consumed but not copied. */
+/* Copy one display line into out (up to max_cols codepoints, or until newline).
+ * Prefers wrapping at the last space so words stay intact; only hard-breaks a
+ * word if it alone exceeds max_cols. Returns pointer past consumed input
+ * (newline and the wrap space are consumed but not copied). */
 const char *utf8_copy_line(const char *s, char *out, size_t out_cap, int max_cols);
 
 #endif

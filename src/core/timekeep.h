@@ -2,11 +2,19 @@
 #define POCKETPIP_TIMEKEEP_H
 
 /*
- * Stopwatch + countdown + alarms — shared across tabs (owned by App).
+ * Stopwatch + countdown + alarms — data owned by App, UI owned by TIME screen.
  *
- * TIME screen is the UI; this module owns the timers so switching tabs doesn't
- * pause them. Persistence (timekeep.cfg) bridges app relaunch via wall-clock
- * deadlines where needed.
+ * Prefix cheat-sheet:
+ *   sw_*  — stopwatch
+ *   cd_*  — countdown
+ *   alert — something is beeping until START (or timeout) dismisses it
+ *
+ * Why both cd_deadline_tick and cd_deadline_unix?
+ *   tick  = SDL_GetTicks() based (precise while the app is open)
+ *   unix  = wall-clock time_t so a relaunch can resume an in-progress countdown
+ *
+ * sw_acc + sw_start: while running, elapsed = sw_acc + (now - sw_start).
+ * Pausing folds (now - sw_start) into sw_acc and clears the running flag.
  */
 
 #include "common.h"
@@ -24,34 +32,30 @@ typedef struct {
     int hour; /* 0..23 */
     int min;  /* 0..59 */
     int enabled;
-    int last_fired_ymd; /* YYYYMMDD; 0 = never — avoids re-firing all day */
+    int last_fired_ymd; /* YYYYMMDD of last fire; 0 = never (prevents all-day spam) */
 } TkAlarm;
 
 typedef struct {
-    /* Stopwatch — lives across tabs; wall-clock bridges relaunch. */
     bool sw_running;
-    Uint32 sw_acc;       /* ms when paused / folded */
-    Uint32 sw_start;     /* SDL tick at last resume */
+    Uint32 sw_acc;       /* accumulated ms while paused / between resumes */
+    Uint32 sw_start;     /* SDL tick when we last pressed start */
     Uint32 laps[PP_MAX_LAPS];
     int lap_count;
 
-    /* Countdown */
-    int cd_h, cd_m, cd_s;
-    int cd_edit;   /* 0=h 1=m 2=s */
-    int cd_preset; /* 0..2 presets, 3=custom */
+    int cd_h, cd_m, cd_s; /* editor fields (what you set before Start) */
+    int cd_edit;          /* which field L/R adjusts: 0=h 1=m 2=s */
+    int cd_preset;        /* 0..2 = named preset, 3 = custom numbers */
     bool cd_running;
-    Uint32 cd_left_ms;
-    Uint32 cd_deadline_tick; /* SDL ticks when left hits 0 */
-    time_t cd_deadline_unix; /* wall clock for relaunch */
+    Uint32 cd_left_ms;         /* remaining when paused / just finished */
+    Uint32 cd_deadline_tick;   /* SDL ticks target while running */
+    time_t cd_deadline_unix;   /* wall-clock target for relaunch */
 
-    /* Alarms */
     TkAlarm alarms[PP_MAX_ALARMS];
     int alarm_count;
 
-    /* Active alert (beep + chrome flash); START dismisses, or auto after 20s */
     TkAlert alert;
-    int alert_alarm_idx;
-    Uint32 alert_started;   /* SDL ticks when alert fired */
+    int alert_alarm_idx;    /* which alarms[] entry fired (−1 for countdown) */
+    Uint32 alert_started;
     Uint32 alert_last_beep;
 } Timekeep;
 
@@ -59,7 +63,6 @@ void timekeep_init(Timekeep *tk);
 void timekeep_load(Timekeep *tk, Storage *st);
 void timekeep_save(Timekeep *tk, Storage *st);
 
-/* Advance countdown / poll alarms. Call every frame from the app loop. */
 void timekeep_tick(Timekeep *tk, Uint32 ticks);
 
 Uint32 timekeep_sw_ms(const Timekeep *tk, Uint32 ticks);

@@ -7,6 +7,14 @@
  * Think of this as a React root that owns providers (gfx, input, storage) and
  * routes to the active "page" (tab/screen). Screens are function tables, not
  * classes — each tab registers enter/leave/update/draw callbacks.
+ *
+ * Naming you'll see everywhere:
+ *   app          — pointer to this god-object; screens receive it every call
+ *   app->tab     — which top-level ScreenFns is active (L/R changes this)
+ *   app->ticks   — SDL_GetTicks() copied each frame (ms since SDL init)
+ *   dt           — "delta time": ms since previous frame (passed into update)
+ *   focus_date   — shared Gregorian day between CAL and JOURNAL
+ *   open_journal_for_focus — CAL sets this; app_run hops to JOURNAL next frame
  */
 
 #include "common.h"
@@ -20,31 +28,32 @@
 
 typedef struct App App;
 
-/* Virtual methods for one tab. NULL callbacks are fine (e.g. no leave cleanup). */
+/*
+ * Per-tab "vtable". register() functions fill these once at boot.
+ * enter/leave can be NULL; update/draw usually aren't.
+ */
 typedef struct {
-    void (*enter)(App *app);              /* tab became active (or app booted) */
-    void (*leave)(App *app);              /* tab left / app shutting down */
+    void (*enter)(App *app);              /* became active (also called once at boot) */
+    void (*leave)(App *app);              /* left / shutting down — good place to save */
     void (*update)(App *app, Uint32 dt);  /* input + logic; dt = ms since last frame */
-    void (*draw)(App *app);               /* paint into the backbuffer */
+    void (*draw)(App *app);               /* paint into the SDL backbuffer */
 } ScreenFns;
 
 struct App {
-    bool running;           /* false → exit the main loop */
-    Gfx gfx;                /* SDL surface + draw helpers */
-    InputState input;       /* edge-triggered Miyoo / keyboard map */
-    Storage storage;        /* paths under data/ next to the binary */
-    Settings settings;      /* theme, Hijri, fonts — mirrored to settings.cfg */
-    ThemeColors theme;      /* resolved RGB from settings.theme */
-    Vkb vkb;                /* on-screen keyboard overlay (modal when active) */
-    Timekeep timekeep;      /* stopwatch / countdown / alert shared across tabs */
-    TabId tab;              /* currently visible screen */
+    bool running;           /* false → leave app_run's while-loop */
+    Gfx gfx;
+    InputState input;
+    Storage storage;        /* resolved paths under data/ */
+    Settings settings;      /* user prefs; mirrored to settings.cfg */
+    ThemeColors theme;      /* RGB palette derived from settings.theme + brightness */
+    Vkb vkb;                /* when vkb.active, screens don't get input */
+    Timekeep timekeep;      /* stopwatch/countdown/alarms (not UI cursors) */
+    TabId tab;
     ScreenFns screens[TAB_COUNT];
-    Uint32 ticks;           /* SDL_GetTicks() snapshot each frame */
-    char status_clock[32];  /* top-bar clock or alert label */
-    /* Brief corner tick (e.g. SAVED) — until millis, 0 = idle */
-    char status_tick[16];
-    Uint32 status_tick_until;
-    /* Shared navigation between CAL and JOURNAL (calendar "open day" → journal). */
+    Uint32 ticks;
+    char status_clock[32];  /* header clock text, or alert string while beeping */
+    char status_tick[16];   /* short flash like "SAVED" */
+    Uint32 status_tick_until; /* app->ticks deadline; 0 / past = hidden */
     DateYMD focus_date;
     bool open_journal_for_focus;
 };
@@ -64,9 +73,15 @@ void screen_cal_register(ScreenFns *s);
 void screen_journal_register(ScreenFns *s);
 void screen_notes_register(ScreenFns *s);
 void screen_quests_register(ScreenFns *s);
-void screen_calc_register(ScreenFns *s);
 void screen_play_register(ScreenFns *s);
 bool screen_play_needs_anim(void); /* Snake running — keep 30 FPS */
 void screen_system_register(ScreenFns *s);
+
+/* Calculator lives under PLAY (not a top-level tab). */
+void calc_enter(App *app);
+void calc_leave(App *app);
+bool calc_update(App *app, Uint32 dt); /* true → B back to PLAY menu */
+void calc_draw(Gfx *g, int py);
+const char *calc_hints(void);
 
 #endif

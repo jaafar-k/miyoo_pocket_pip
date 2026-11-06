@@ -118,13 +118,13 @@ def main() -> None:
     # Dismiss any modal / VKB so we start from a clean screen
     for _ in range(4):
         key("X", 0.15)
-    # Walk left to settle near TIME (home tab) regardless of prior tab
+    # Walk left to settle near TODAY (home tab) regardless of prior tab
     for _ in range(8):
         key("Q", 0.12)
     time.sleep(0.3)
 
-    # Scripted tour: TIME modes → CAL → JRNL → NOTE → CALC → SYS → loop-friendly end
-    # TIME clock
+    # Scripted tour: TODAY modes → CAL → JRNL → NOTE → PLAY/CALC → SYS
+    # TODAY clock
     shot(900)
     # stopwatch
     key("LALT", 0.4)
@@ -149,13 +149,20 @@ def main() -> None:
     # NOTE
     key("W", 0.45)
     shot(700)
-    # CALC
+    # QUEST
     key("W", 0.45)
+    shot(500)
+    # PLAY → open Calculator (4th menu item)
+    key("W", 0.45)
+    key("DOWN", 0.12)
+    key("DOWN", 0.12)
+    key("DOWN", 0.12)
+    key("Z", 0.35)  # A = open CALCULATOR
     shot(700)
     # SYS
     key("W", 0.45)
     shot(1000)
-    # back toward TIME for a neat loop end
+    # back toward TODAY for a neat loop end
     key("W", 0.4)
     shot(600)
 

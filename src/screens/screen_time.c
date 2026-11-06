@@ -1,10 +1,17 @@
 /*
  * screen_time.c — Clock / stopwatch / countdown / alarms tab.
  *
- * Like a React page with sub-routes: enter() resets local UI state,
- * update() handles input per mode, draw() paints chrome + active panel.
- * Heavy timer state lives in app->timekeep (shared across tabs); this
- * file mostly owns mode selection + alarm list cursor.
+ * Split of responsibility (easy to miss):
+ *   THIS FILE  — which sub-mode you're looking at + alarm list cursor (S)
+ *   Timekeep   — the actual running timers (app->timekeep), shared so they
+ *                keep ticking when you leave the TIME tab
+ *
+ * Naming:
+ *   S.mode     — TM_* which panel is drawn (Y cycles these)
+ *   S.al_sel   — which alarm row is highlighted
+ *   S.al_edit  — while editing an alarm: 0 = editing hour, 1 = editing minute
+ *   tk_*       — shorthand helpers around app->timekeep
+ *   CD_*       — countdown presets shown in the UI
  */
 #include "../core/app.h"
 #include "../core/ui.h"
@@ -14,14 +21,13 @@
 #include "../core/arabic.h"
 #include "../core/utf8.h"
 
-/* Sub-modes — think useState<'clock'|'stopwatch'|...> */
 typedef enum { TM_CLOCK = 0, TM_STOPWATCH, TM_COUNTDOWN, TM_ALARM } TimeMode;
 
-/* File-local UI state (not persisted — timers themselves are in Timekeep). */
+/* UI-only; timer numbers themselves are NOT here — see Timekeep. */
 static struct {
     TimeMode mode;
-    int al_sel;   /* selected alarm row */
-    int al_edit;  /* 0=hour 1=min */
+    int al_sel;   /* selected row in the alarm list */
+    int al_edit;  /* 0=hour field focused, 1=minute field focused */
 } S;
 
 static const struct { int h, m, s; const char *label; } CD_PRESETS[] = {
@@ -31,7 +37,7 @@ static const struct { int h, m, s; const char *label; } CD_PRESETS[] = {
 };
 static const int CD_PRESET_COUNT = 3;
 
-/* Persist stopwatch/countdown/alarms to disk (like writing localStorage). */
+/* Write timekeep.cfg (stopwatch/countdown/alarms) next to other data files. */
 static void tk_save(App *app) {
     timekeep_save(&app->timekeep, &app->storage);
 }
@@ -69,7 +75,7 @@ static void draw_wird_line(Gfx *g, App *app, int x, int y, int w, const char *s,
         /* Continuous loop: copies sit side-by-side; scroll right, next enters from left. */
         int gap = 56;
         int cycle = tw + gap;
-        int scroll = (int)((app->ticks / 35) % (Uint32)cycle); /* ~28 px/s */
+        int scroll = (int)(((app->ticks * 3) / 70) % (Uint32)cycle); /* 1.5× of /35 */
         /* scroll=0: line right-aligned; drifts right; prior copy is at dx - cycle */
         dx = x + w - tw + scroll;
         for (int pass = 0; pass < 2; pass++) {
@@ -170,7 +176,7 @@ static int draw_hadith_quote(Gfx *g, App *app, int x, int y, int w,
         /* Continuous loop: next copy trails on the left (scroll moves right). */
         int gap = 56;
         int cycle = tw + gap;
-        int scroll = (int)((app->ticks / 35) % (Uint32)cycle);
+        int scroll = (int)(((app->ticks * 3) / 70) % (Uint32)cycle); /* 1.5× of /35 */
         int dx0 = x + w - tw + scroll;
         for (int pass = 0; pass < 2; pass++) {
             int px = dx0 - pass * cycle;
@@ -574,7 +580,7 @@ static void draw(App *app) {
         S.mode == TM_STOPWATCH ? "STOPWATCH" :
         S.mode == TM_COUNTDOWN ? "COUNTDOWN" : "ALARM";
     char title[64];
-    snprintf(title, sizeof(title), "POCKETPIP // TIME/%s", mode);
+    snprintf(title, sizeof(title), "POCKETPIP // TODAY/%s", mode);
     ui_draw_chrome(&app->gfx, title, app->tab, app->status_clock, app_tab_hints(app->tab));
     if (S.mode == TM_CLOCK) draw_clock(app);
     else if (S.mode == TM_STOPWATCH) draw_stopwatch(app);

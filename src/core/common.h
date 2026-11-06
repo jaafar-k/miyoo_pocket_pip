@@ -59,7 +59,6 @@ typedef enum {
     TAB_JOURNAL,
     TAB_NOTES,
     TAB_QUESTS,
-    TAB_CALC,
     TAB_PLAY,
     TAB_SYSTEM,
     TAB_COUNT

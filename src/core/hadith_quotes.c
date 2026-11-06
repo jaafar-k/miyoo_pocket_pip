@@ -216,3 +216,53 @@ void hadith_quote_for_day(int y, int m, int d,
     if (speaker) *speaker = q->speaker;
     if (text) *text = q->text;
 }
+
+int hadith_count(void) {
+    return WEEKDAY_COUNT + FRIDAY_COUNT;
+}
+
+void hadith_get(int i, const char **speaker, const char **text) {
+    const HadithQuote *q;
+    if (i < 0) i = 0;
+    if (i < WEEKDAY_COUNT) q = &WEEKDAY_QUOTES[i];
+    else if (i < WEEKDAY_COUNT + FRIDAY_COUNT) q = &FRIDAY_QUOTES[i - WEEKDAY_COUNT];
+    else q = &FRIDAY_QUOTES[FRIDAY_COUNT - 1];
+    if (speaker) *speaker = q->speaker;
+    if (text) *text = q->text;
+}
+
+/* Fixed Ahl al-Bayt order for PLAY → Hadiths filter (ALL is separate, index 0 there). */
+static const char *SPEAKER_ORDER[] = {
+    "النبي محمد （ص）",
+    "الإمام علي （ع）",
+    "السيدة فاطمة الزهراء （ع）",
+    "الإمام الحسن المجتبى （ع）",
+    "الإمام الحسين （ع）",
+    "الإمام السجاد （ع）",
+    "الإمام الباقر （ع）",
+    "الإمام الصادق （ع）",
+    "الإمام الكاظم （ع）",
+    "الإمام الرضا （ع）",
+    "الإمام الجواد （ع）",
+    "الإمام الهادي （ع）",
+    "الإمام العسكري （ع）",
+    "الإمام المهدي （عج）",
+};
+enum { SPEAKER_N = (int)(sizeof(SPEAKER_ORDER) / sizeof(SPEAKER_ORDER[0])) };
+
+int hadith_speaker_count(void) {
+    return SPEAKER_N;
+}
+
+const char *hadith_speaker_at(int i) {
+    if (i < 0 || i >= SPEAKER_N) return "";
+    return SPEAKER_ORDER[i];
+}
+
+bool hadith_speaker_match(int i, const char *sp) {
+    if (!sp || i < 0 || i >= SPEAKER_N) return false;
+    if (strcmp(sp, SPEAKER_ORDER[i]) == 0) return true;
+    /* Catalog also uses a short Hasan label on a couple of Friday quotes. */
+    if (i == 3 && strcmp(sp, "الإمام الحسن （ع）") == 0) return true;
+    return false;
+}

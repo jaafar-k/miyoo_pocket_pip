@@ -1,48 +1,54 @@
 /*
  * screen_notes.c — Named notes with pins, groups, search, VKB edit.
  *
- * enter/update/draw page. Mode enum is a tiny state machine
- * (list → edit/rename/delete/…). `view[]` is a filtered index into
- * `notes[]` (like a derived selector); filter_idx walks ALL / PINNED /
- * each group / UNGROUPED. finish_vkb() commits by current mode.
+ * Two lists (this pattern also appears in quests):
+ *   notes[0..count)  — full catalog from disk (+ pin/group meta)
+ *   view[0..vcount)  — indices INTO notes[] after the current filter/search
+ *   sel              — which row of *view* is highlighted (not an index into notes[])
+ *
+ * So the selected note is always: notes[ view[sel] ]  (see sel_note()).
+ *
+ * Mode machine (NM_*): only one "screen within the screen" at a time.
+ * awaiting_vkb: we opened the keyboard last frame; when it closes, finish_vkb()
+ * looks at `mode` to decide whether that was a rename, search, new note, etc.
  */
 #include "../core/app.h"
 #include "../core/ui.h"
 
 typedef enum {
-    NM_LIST,
-    NM_EDIT,
-    NM_RENAME,
-    NM_SEARCH,
-    NM_CONFIRM_DEL,
-    NM_SET_GROUP,
-    NM_NEW_GROUP
+    NM_LIST,        /* browsing the filtered list */
+    NM_EDIT,        /* viewing/editing note body */
+    NM_RENAME,      /* VKB for filename (also used when creating) */
+    NM_SEARCH,      /* VKB for substring filter */
+    NM_CONFIRM_DEL, /* "really delete?" prompt */
+    NM_SET_GROUP,   /* pick existing group / make new */
+    NM_NEW_GROUP    /* VKB for a brand-new group name */
 } NotesMode;
 
-/* filter_idx: 0=ALL, 1=PINNED, 2..=group, last=UNGROUPED */
 static struct {
     NotesMode mode;
-    NoteInfo notes[PP_MAX_NOTES];
-    int count;
-    int view[PP_MAX_NOTES]; /* indices into notes[] after filter */
-    int vcount;
-    int sel;
-    char body[PP_MAX_TEXT];
-    char path[PP_MAX_PATH];
-    char name_buf[PP_MAX_NAME];
-    char query[PP_MAX_SEARCH];
-    char group_buf[PP_MAX_GROUP_NAME];
-    char groups[PP_MAX_GROUPS][PP_MAX_GROUP_NAME];
+    NoteInfo notes[PP_MAX_NOTES]; /* master list */
+    int count;                    /* valid entries in notes[] */
+    int view[PP_MAX_NOTES];       /* filtered indices → notes[] */
+    int vcount;                   /* how many rows the list UI shows */
+    int sel;                      /* highlight inside view[] */
+    char body[PP_MAX_TEXT];       /* open note's text buffer */
+    char path[PP_MAX_PATH];       /* full path of that note file */
+    char name_buf[PP_MAX_NAME];   /* VKB target for rename / new */
+    char query[PP_MAX_SEARCH];    /* search string (also filters rebuild_view) */
+    char group_buf[PP_MAX_GROUP_NAME]; /* VKB target for new group */
+    char groups[PP_MAX_GROUPS][PP_MAX_GROUP_NAME]; /* unique group names found */
     int gcount;
-    int filter_idx; /* into filter ring: ALL/PINNED/groups/UNGROUPED */
-    int filter_count;
-    int group_sel;
-    int edit_scroll;
-    bool dirty;
-    bool awaiting_vkb; /* set while VKB open; finish_vkb clears + acts */
-    bool creating;     /* NM_RENAME creates a new file vs renames existing */
+    int filter_idx;   /* 0=ALL, 1=PINNED, 2..gcount+1=group, last=UNGROUPED */
+    int filter_count; /* length of that filter ring */
+    int group_sel;    /* cursor inside the assign-group picker */
+    int edit_scroll;  /* body scroll while NM_EDIT */
+    bool dirty;       /* body changed since load — save on leave/back */
+    bool awaiting_vkb;
+    bool creating;    /* true if NM_RENAME should create a file, not rename */
 } S;
 
+/* Currently highlighted note, or NULL if the filtered list is empty. */
 static NoteInfo *sel_note(void) {
     if (S.sel < 0 || S.sel >= S.vcount) return NULL;
     int i = S.view[S.sel];

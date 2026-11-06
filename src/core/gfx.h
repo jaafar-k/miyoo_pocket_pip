@@ -9,6 +9,14 @@
  * into whatever pixel format the surface actually uses (16-bit desktop / 32 Miyoo).
  *
  * Text: baked 8×8 CRT for Latin, 29LT Adir (from font_book.h) for Arabic.
+ *
+ * Gfx field cheat-sheet:
+ *   screen       — the SDL_Surface we poke pixels into
+ *   font_scale   — 1..3 preset, or 4 = custom (then en_px/ar_px apply)
+ *   en_px/ar_px  — glyph cell height in pixels for Latin / Arabic
+ *   latin_bump   — temporary +1 size step for journal/note body readability
+ *   clip / clip_on — optional scissor rect (e.g. text body panels)
+ *   scale arg on text fns — relative multiplier (usually 1 = body size)
  */
 
 #include "common.h"

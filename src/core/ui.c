@@ -7,7 +7,7 @@
 #include "utf8.h"
 
 static const char *TAB_NAMES[TAB_COUNT] = {
-    "TIME", "CAL", "JRNL", "NOTE", "QUEST", "CALC", "PLAY", "SYS"
+    "TODAY", "CAL", "JRNL", "NOTE", "QUEST", "PLAY", "SYS"
 };
 
 void ui_draw_tabs(Gfx *g, int tab) {
@@ -87,8 +87,8 @@ void ui_draw_list_item(Gfx *g, int x, int y, int w, const char *label, bool sele
 
 /*
  * Multiline UTF-8 body (journal / notes).
- * caret_off = byte index into `text` (−1 = no caret). We wrap by glyph columns,
- * then scroll so the caret line stays inside the visible window.
+ * caret_off = byte index into `text` (−1 = no caret). We wrap on word boundaries
+ * (glyph columns via utf8_copy_line), then scroll so the caret stays visible.
  */
 void ui_draw_text_body(Gfx *g, int x, int y, int w, int h, const char *text,
                        int caret_off, int *scroll) {

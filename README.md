@@ -8,7 +8,7 @@ Focus: speed, clear UX, and the Miyoo button scheme.
 
 ![PocketPip demo](screenshots/demo.gif)
 
-| TIME (clock + Hijri) | Calendar (Gregorian) |
+| TODAY (clock + Hijri) | Calendar (Gregorian) |
 |:---:|:---:|
 | ![TIME](screenshots/01_time.png) | ![CAL](screenshots/02_cal.png) |
 
@@ -16,7 +16,7 @@ Focus: speed, clear UX, and the Miyoo button scheme.
 |:---:|:---:|
 | ![JRNL](screenshots/03_journal.png) | ![NOTE](screenshots/04_notes.png) |
 
-| Calculator | System |
+| Calculator (under PLAY) | System |
 |:---:|:---:|
 | ![CALC](screenshots/05_calc.png) | ![SYS](screenshots/06_system.png) |
 
@@ -30,12 +30,12 @@ Also: [Stopwatch](screenshots/09_stopwatch.png).
 
 | Module | Capabilities |
 |--------|----------------|
-| **TIME** | Clock with Gregorian + Hijri (EN/AR labels, Arabic-Indic digits), today's Islamic events under the panel, stopwatch with laps, countdown (10m/30m/1h presets, centered editor, 3× done beeps) |
+| **TODAY** | Clock with Gregorian + Hijri (EN/AR labels, Arabic-Indic digits), today's Islamic events under the panel, stopwatch with laps, countdown (10m/30m/1h presets, centered editor, 3× done beeps) |
 | **CAL** | Gregorian or Hijri month grid (Y toggles), event dots, L2/R2 month nav, quick jump, open journal for day |
-| **JRNL** | Daily plain-text entries (EN/AR keyboard); header shows weekday + Gregorian, Hijri underneath (dimmer) |
+| **JRNL** | Daily plain-text entries (EN/AR keyboard); SELECT browses non-empty days; header shows weekday + Gregorian, Hijri underneath (dimmer) |
 | **NOTE** | Plain-text notes with groups, pins, EN/AR keyboard, create/rename/delete/search |
 | **QUEST** | Tasks with optional due dates; ACTIVE / COMPLETE tabs; A toggles done; edit / delete |
-| **CALC** | Arithmetic, percent, persistent history |
+| **PLAY** | ROBCO lock, Snake, 2048, Hadiths (browse + imam filter), Calculator, Morse encode/decode |
 | **SYS** | Themes (green/amber/blue), scanlines, vignette, font size, Hijri enable / language (EN\|AR) / AUTO\|MANUAL / offset, location + UTC offset, battery & storage, data backup |
 
 ## Controls
