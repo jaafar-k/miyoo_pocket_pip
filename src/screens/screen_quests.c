@@ -21,6 +21,7 @@
 typedef enum {
     QM_LIST = 0,
     QM_CONFIRM_DEL,
+    QM_CONFIRM_CLEAR_DONE,
     QM_EDIT_DUE
 } QuestsMode;
 
@@ -92,6 +93,41 @@ static void sort_active(void) {
 /* Write the in-memory quest list back to quests.txt. */
 static void persist(App *app) {
     storage_save_quests(&app->storage, S.quests, S.count);
+}
+
+/* First completed quest in file order (no completion timestamp stored). */
+static int oldest_completed_idx(void) {
+    for (int i = 0; i < S.count; i++) {
+        if (S.quests[i].done) return i;
+    }
+    return -1;
+}
+
+static void remove_quest_at(int ai) {
+    if (ai < 0 || ai >= S.count) return;
+    for (int i = ai; i < S.count - 1; i++)
+        S.quests[i] = S.quests[i + 1];
+    S.count--;
+}
+
+static int count_completed(void) {
+    int n = 0;
+    for (int i = 0; i < S.count; i++)
+        if (S.quests[i].done) n++;
+    return n;
+}
+
+/* Compact out every done quest; returns how many were removed. */
+static int clear_completed(void) {
+    int w = 0;
+    for (int r = 0; r < S.count; r++) {
+        if (S.quests[r].done) continue;
+        if (w != r) S.quests[w] = S.quests[r];
+        w++;
+    }
+    int dropped = S.count - w;
+    S.count = w;
+    return dropped;
 }
 
 static void refresh(App *app) {
@@ -228,11 +264,16 @@ static void finish_vkb(App *app) {
     }
 
     if (S.creating) {
+        /* At capacity: drop oldest completed so the new active quest can fit. */
         if (S.count >= PP_MAX_QUESTS) {
-            S.creating = false;
-            S.mode = QM_LIST;
-            app_flash_status(app, "FULL");
-            return;
+            int drop = oldest_completed_idx();
+            if (drop < 0) {
+                S.creating = false;
+                S.mode = QM_LIST;
+                app_flash_status(app, "FULL");
+                return;
+            }
+            remove_quest_at(drop);
         }
         Quest *q = &S.quests[S.count++];
         memset(q, 0, sizeof(*q));
@@ -353,9 +394,7 @@ static void update(App *app, Uint32 dt) {
         if (input_pressed(&app->input, PP_KEY_A)) {
             int ai = sel_abs();
             if (ai >= 0) {
-                for (int i = ai; i < S.count - 1; i++)
-                    S.quests[i] = S.quests[i + 1];
-                S.count--;
+                remove_quest_at(ai);
                 persist(app);
                 rebuild_view();
                 app_flash_status(app, "DELETED");
@@ -366,7 +405,21 @@ static void update(App *app, Uint32 dt) {
         return;
     }
 
-    /* LIST: browse, L/R flip ACTIVE↔COMPLETE, Y/X VKB title, R2 due, SELECT del. */
+    if (S.mode == QM_CONFIRM_CLEAR_DONE) {
+        if (input_pressed(&app->input, PP_KEY_A)) {
+            int n = clear_completed();
+            if (n > 0) {
+                persist(app);
+                rebuild_view();
+                app_flash_status(app, "CLEARED");
+            }
+            S.mode = QM_LIST;
+        }
+        if (input_pressed(&app->input, PP_KEY_B)) S.mode = QM_LIST;
+        return;
+    }
+
+    /* LIST: browse, L/R flip ACTIVE↔COMPLETE, Y/X VKB title, R2 due, SELECT del, L2 clear done. */
     if (input_repeat(&app->input, PP_KEY_UP) && S.vcount > 0)
         S.sel = ui_clamp(S.sel - 1, 0, S.vcount - 1);
     if (input_repeat(&app->input, PP_KEY_DOWN) && S.vcount > 0)
@@ -400,6 +453,9 @@ static void update(App *app, Uint32 dt) {
 
     if (input_pressed(&app->input, PP_KEY_SELECT) && sel_quest())
         S.mode = QM_CONFIRM_DEL;
+
+    if (input_pressed(&app->input, PP_KEY_L2) && count_completed() > 0)
+        S.mode = QM_CONFIRM_CLEAR_DONE;
 }
 
 static void draw_due_editor(App *app) {
@@ -449,6 +505,15 @@ static void draw(App *app) {
         gfx_text_centered(g, PP_W / 2, 180, "DELETE QUEST?", g->colors.danger, 2);
         gfx_text_centered(g, PP_W / 2, 220, q ? q->title : "?", g->colors.text, 1);
         g->latin_bump = saved;
+        gfx_text_centered(g, PP_W / 2, 260, "A:CONFIRM  B:CANCEL", g->colors.dim, 1);
+        return;
+    }
+
+    if (S.mode == QM_CONFIRM_CLEAR_DONE) {
+        char msg[48];
+        snprintf(msg, sizeof(msg), "Clear %d completed?", count_completed());
+        gfx_text_centered(g, PP_W / 2, 180, "CLEAR COMPLETED?", g->colors.danger, 2);
+        gfx_text_centered(g, PP_W / 2, 220, msg, g->colors.text, 1);
         gfx_text_centered(g, PP_W / 2, 260, "A:CONFIRM  B:CANCEL", g->colors.dim, 1);
         return;
     }

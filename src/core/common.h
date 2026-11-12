@@ -8,23 +8,23 @@
  * (TabId, Settings). Keep this header light — no heavy logic beyond tiny inlines.
  */
 
-#include <SDL/SDL.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <stdint.h>
-#include <stdbool.h>
-#include <time.h>
-#include <math.h>
-#include <ctype.h>
-#include <errno.h>
-#include <sys/stat.h>
+#include <SDL/SDL.h> // SDL (Simple DirectMedia Layer) is a cross-platform library for handling multimedia input and output, such as graphics, sound, and input devices.
+#include <stdio.h> // Standard input/output library
+#include <stdlib.h> // Standard library
+#include <string.h> // String library
+#include <stdint.h> // Integer library
+#include <stdbool.h> // Boolean library
+#include <time.h> // Time library
+#include <math.h> // Math library
+#include <ctype.h> // Character library
+#include <errno.h> // Error library
+#include <sys/stat.h> // System statistics library
 
 /* Windows vs POSIX: mkdir and path separators differ; we normalize here. */
 #ifdef _WIN32
-#include <direct.h>
+#include <direct.h> // Directories library
 #include <io.h>
-#define mkdir(path, mode) _mkdir(path)
+#define mkdir(path, mode) _mkdir(path) // Define mkdir to use _mkdir which is a Windows-specific function for creating directories.
 #define PATH_SEP '\\'
 #else
 #include <unistd.h>
@@ -43,7 +43,7 @@
 #define PP_MAX_LINE 1024
 #define PP_MAX_TEXT 8192   /* journal / note body cap */
 #define PP_MAX_NAME 128
-#define PP_MAX_LAPS 32
+#define PP_MAX_LAPS 32 
 #define PP_MAX_HISTORY 32
 #define PP_MAX_NOTES 128
 #define PP_MAX_QUESTS 128
@@ -72,7 +72,7 @@ typedef enum {
     THEME_PHOSPHOR_ICE,   /* CRT blue-white ice phosphor */
     THEME_HIGH_CONTRAST,  /* stark black / bright FG */
     THEME_MONO,           /* pure greyscale monochrome */
-    THEME_COUNT
+    THEME_COUNT         // THEME_COUNT is the number of themes
 } ThemeId;
 
 typedef struct {
@@ -108,6 +108,11 @@ typedef struct {
 } Settings;
 
 /* Preset → px. Small 8/23, Normal 12/30, Large 16/37. */
+// inline is a keyword in C that tells the compiler to inline the function.
+// Inlining is a technique where a function's code is copied directly into the calling code,
+// instead of making a function call. This can improve performance by avoiding the overhead
+// of a function call.
+// However, inlining can also increase the size of the executable, so it should be used with caution.
 static inline void settings_font_preset_px(int font_size, int *en_px, int *ar_px) {
     int en = 8, ar = 23;
     if (font_size == 2) { en = 12; ar = 30; }

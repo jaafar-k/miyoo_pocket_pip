@@ -18,7 +18,7 @@ const char *app_tab_hints(TabId tab) {
     case TAB_CAL: return "L/R:MONTH  Y:G/H  X:JUMP  A:JOURNAL  MENU:QUIT";
     case TAB_JOURNAL: return "A:EDIT  X:SEARCH  SELECT:ENTRIES  Y:TODAY  L/R:DAY  MENU:QUIT";
     case TAB_NOTES: return "L2:PIN  R2:GRP  L/R:FILTER  Y:NEW  SELECT:DEL";
-    case TAB_QUESTS: return "A:TOGGLE  Y:NEW  X:EDIT  R2:DUE  SELECT:DEL  L/R:TAB";
+    case TAB_QUESTS: return "A:TOGGLE  Y:NEW  X:EDIT  R2:DUE  SELECT:DEL  L2:CLR DONE  L/R:TAB";
     case TAB_PLAY: return "UP/DN:ITEM  A:PLAY  B:BACK  MENU:QUIT";
     case TAB_SYSTEM: return "UP/DN:ITEM  L/R:VALUE  A:APPLY  MENU:QUIT";
     default: return "MENU:QUIT";
@@ -48,6 +48,7 @@ void app_flash_status(App *app, const char *msg) {
     app->status_tick_until = app->ticks + 900; /* ~0.9s */
 }
 
+/* Draw a short status tick in the top-right corner. */
 void app_draw_status_tick(App *app) {
     if (!app->status_tick[0] || app->ticks >= app->status_tick_until) {
         if (app->ticks >= app->status_tick_until) app->status_tick[0] = 0;
