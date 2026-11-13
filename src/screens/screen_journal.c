@@ -271,6 +271,12 @@ static void update(App *app, Uint32 dt) {
     }
     if (input_repeat(&app->input, PP_KEY_UP)) S.scroll = ui_clamp(S.scroll - 1, 0, 500);
     if (input_repeat(&app->input, PP_KEY_DOWN)) S.scroll = ui_clamp(S.scroll + 1, 0, 500);
+    /* B closes overlay and returns to CAL. */
+    if (input_pressed(&app->input, PP_KEY_B)) {
+        leave(app);
+        app->journal_open = false;
+        app->tab = TAB_CAL;
+    }
 }
 
 static void draw(App *app) {
@@ -278,7 +284,8 @@ static void draw(App *app) {
     int lh = gfx_line_h(g);
     char title[64];
     snprintf(title, sizeof(title), "POCKETPIP // JOURNAL");
-    ui_draw_chrome(g, title, app->tab, app->status_clock, app_tab_hints(app->tab));
+    ui_draw_chrome(g, title, TAB_CAL, app->status_clock,
+                   "A:EDIT  X:SEARCH  SELECT:ENTRIES  Y:TODAY  L/R:DAY  B:BACK");
 
     const int px = 24, py = UI_CONTENT_Y, pw = PP_W - 48, ph = UI_CONTENT_H;
     gfx_panel(g, px, py, pw, ph);

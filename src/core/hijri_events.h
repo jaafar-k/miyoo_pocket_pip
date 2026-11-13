@@ -3,7 +3,7 @@
 
 /*
  * Static table of Islamic calendar observances (month+day → labels).
- * Used by TIME (today's events) and CAL (event dots / day detail).
+ * Used by TIME (today's events) and CAL (event dots / fasting "f" / day detail).
  */
 
 #include "common.h"
@@ -26,6 +26,8 @@ typedef struct {
 
 int hijri_events_for_day(int month, int day, const HijriEvent **out, int max);
 bool hijri_day_has_event(int month, int day);
+/* Recommended voluntary fasts (white days, 3-day pattern, fixed days, Nowruz). */
+bool hijri_day_is_fasting(const Settings *s, int gy, int gm, int gd);
 const char *hijri_event_kind_tag(HijriEventKind k, int arabic);
 const char *hijri_event_name(const HijriEvent *ev, int arabic);
 const char *hijri_events_none_label(int arabic);

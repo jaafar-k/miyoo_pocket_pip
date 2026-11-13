@@ -13,8 +13,9 @@
  *   app->tab     — which top-level ScreenFns is active (L/R changes this)
  *   app->ticks   — SDL_GetTicks() copied each frame (ms since SDL init)
  *   dt           — "delta time": ms since previous frame (passed into update)
- *   focus_date   — shared Gregorian day between CAL and JOURNAL
- *   open_journal_for_focus — CAL sets this; app_run hops to JOURNAL next frame
+ *   focus_date   — shared Gregorian day between CAL and journal overlay
+ *   journal_open — true while journal overlay is up (opened from CAL)
+ *   open_journal_for_focus — CAL sets this; app_run opens journal next frame
  */
 
 #include "common.h"
@@ -50,6 +51,8 @@ struct App {
     Timekeep timekeep;      /* stopwatch/countdown/alarms (not UI cursors) */
     TabId tab;
     ScreenFns screens[TAB_COUNT];
+    ScreenFns journal;      /* overlay opened from CAL — not in tab bar */
+    bool journal_open;
     Uint32 ticks;
     char status_clock[32];  /* header clock text, or alert string while beeping */
     char status_tick[16];   /* short flash like "SAVED" */
@@ -70,17 +73,18 @@ const char *app_tab_hints(TabId tab);
 /* Each screen module fills one ScreenFns slot during app_init. */
 void screen_time_register(ScreenFns *s);
 void screen_cal_register(ScreenFns *s);
-void screen_journal_register(ScreenFns *s);
+void screen_journal_register(ScreenFns *s); /* overlay, not a tab */
 void screen_notes_register(ScreenFns *s);
 void screen_quests_register(ScreenFns *s);
 void screen_play_register(ScreenFns *s);
 bool screen_play_needs_anim(void); /* Snake running — keep 30 FPS */
+void screen_util_register(ScreenFns *s);
 void screen_system_register(ScreenFns *s);
 
-/* Calculator lives under PLAY (not a top-level tab). */
+/* Calculator lives under UTIL (not a top-level tab). */
 void calc_enter(App *app);
 void calc_leave(App *app);
-bool calc_update(App *app, Uint32 dt); /* true → B back to PLAY menu */
+bool calc_update(App *app, Uint32 dt); /* true → B back to UTIL menu */
 void calc_draw(Gfx *g, int py);
 const char *calc_hints(void);
 

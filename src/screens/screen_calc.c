@@ -1,5 +1,5 @@
 /*
- * screen_calc.c — 5×4 keypad calculator + history (opened from PLAY, not a tab).
+ * screen_calc.c — 5×4 keypad calculator + history (opened from UTIL, not a tab).
  *
  * Mental model of a pocket calculator:
  *   display  — what you see / are typing ("12.5")
@@ -9,7 +9,7 @@
  *              instead of appending (so 12 + 3 doesn't become 123)
  *
  * pad_r/pad_c — D-pad cursor on the on-screen key grid PAD[][].
- * Public API for PLAY: calc_enter / calc_update / calc_leave / calc_hints / calc_draw.
+ * Public API for UTIL: calc_enter / calc_update / calc_leave / calc_hints / calc_draw.
  */
 #include "../core/app.h"
 #include "../core/ui.h"

@@ -231,7 +231,7 @@ void hadith_get(int i, const char **speaker, const char **text) {
     if (text) *text = q->text;
 }
 
-/* Fixed Ahl al-Bayt order for PLAY → Hadiths filter (ALL is separate, index 0 there). */
+/* Fixed Ahl al-Bayt order for UTIL → Hadiths filter (ALL is separate, index 0 there). */
 static const char *SPEAKER_ORDER[] = {
     "النبي محمد （ص）",
     "الإمام علي （ع）",

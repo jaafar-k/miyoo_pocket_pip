@@ -3,6 +3,7 @@
  * Linear scan is fine — the table is small and queried a few times per frame.
  */
 #include "hijri_events.h"
+#include "date_hijri.h"
 #include "utf8.h"
 
 /* Major Twelver Shia observances — fixed Hijri month/day (recurring yearly). */
@@ -175,4 +176,69 @@ int hijri_events_for_day(int month, int day, const HijriEvent **out, int max) {
         if (EVENTS[i].month == month && EVENTS[i].day == day) out[n++] = &EVENTS[i];
     }
     return n;
+}
+
+/* Weekday of a Hijri civil day via the active Gregorian↔Hijri settings. */
+static int hijri_weekday(const Settings *s, int hy, int hm, int hd) {
+    int gy, gm, gd;
+    settings_hijri_to_gregorian(s, hy, hm, hd, &gy, &gm, &gd);
+    return date_weekday(gy, gm, gd); /* 0=Sun .. 6=Sat */
+}
+
+/* First Thursday of the Hijri month. */
+static bool is_first_thursday(const Settings *s, int hy, int hm, int hd) {
+    if (hijri_weekday(s, hy, hm, hd) != 4) return false;
+    for (int d = 1; d < hd; d++) {
+        if (hijri_weekday(s, hy, hm, d) == 4) return false;
+    }
+    return true;
+}
+
+/* Last Thursday of the Hijri month. */
+static bool is_last_thursday(const Settings *s, int hy, int hm, int hd) {
+    if (hijri_weekday(s, hy, hm, hd) != 4) return false;
+    int dim = hijri_days_in_month(hy, hm);
+    for (int d = hd + 1; d <= dim; d++) {
+        if (hijri_weekday(s, hy, hm, d) == 4) return false;
+    }
+    return true;
+}
+
+/* First Wednesday in the second ten days (11–20) of the Hijri month. */
+static bool is_first_wednesday_second_ashra(const Settings *s, int hy, int hm, int hd) {
+    if (hd < 11 || hd > 20) return false;
+    if (hijri_weekday(s, hy, hm, hd) != 3) return false;
+    for (int d = 11; d < hd; d++) {
+        if (hijri_weekday(s, hy, hm, d) == 3) return false;
+    }
+    return true;
+}
+
+/*
+ * Recommended voluntary fasting days:
+ *   - 3 days/month: 1st Thu, last Thu, 1st Wed of days 11–20
+ *   - White days 13–15 every Hijri month
+ *   - Fixed: Ghadir 18/12, Mawlid 17/3, Mab'ath 27/7, Dahu al-Ard 25/11,
+ *            Arafah 9/12, Muharram 1 & 3
+ *   - Nowruz: 21 March Gregorian
+ */
+bool hijri_day_is_fasting(const Settings *s, int gy, int gm, int gd) {
+    if (!s) return false;
+    if (gm == 3 && gd == 21) return true; /* Nowruz */
+
+    int hy, hm, hd;
+    settings_gregorian_to_hijri(s, gy, gm, gd, &hy, &hm, &hd);
+
+    if (hd == 13 || hd == 14 || hd == 15) return true; /* الأيام البيض */
+
+    if (hm == 1 && (hd == 1 || hd == 3)) return true;   /* Muharram */
+    if (hm == 3 && hd == 17) return true;               /* Mawlid */
+    if (hm == 7 && hd == 27) return true;               /* Mab'ath */
+    if (hm == 11 && hd == 25) return true;              /* Dahu al-Ard */
+    if (hm == 12 && (hd == 9 || hd == 18)) return true; /* Arafah / Ghadir */
+
+    if (is_first_thursday(s, hy, hm, hd)) return true;
+    if (is_last_thursday(s, hy, hm, hd)) return true;
+    if (is_first_wednesday_second_ashra(s, hy, hm, hd)) return true;
+    return false;
 }

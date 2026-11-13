@@ -15,11 +15,11 @@
 const char *app_tab_hints(TabId tab) {
     switch (tab) {
     case TAB_TIME: return "L/R:TAB  Y:MODE  A:ACTION  X:LAP/ADD  START:DISMISS  MENU:QUIT";
-    case TAB_CAL: return "L/R:MONTH  Y:G/H  X:JUMP  A:JOURNAL  MENU:QUIT";
-    case TAB_JOURNAL: return "A:EDIT  X:SEARCH  SELECT:ENTRIES  Y:TODAY  L/R:DAY  MENU:QUIT";
+    case TAB_CAL: return "L2/R2:MONTH  Y:G/H  X:JUMP  A:JOURNAL  MENU:QUIT";
     case TAB_NOTES: return "L2:PIN  R2:GRP  L/R:FILTER  Y:NEW  SELECT:DEL";
     case TAB_QUESTS: return "A:TOGGLE  Y:NEW  X:EDIT  R2:DUE  SELECT:DEL  L2:CLR DONE  L/R:TAB";
     case TAB_PLAY: return "UP/DN:ITEM  A:PLAY  B:BACK  MENU:QUIT";
+    case TAB_UTIL: return "UP/DN:ITEM  A:OPEN  B:BACK  MENU:QUIT";
     case TAB_SYSTEM: return "UP/DN:ITEM  L/R:VALUE  A:APPLY  MENU:QUIT";
     default: return "MENU:QUIT";
     }
@@ -92,11 +92,12 @@ bool app_init(App *app, const char *argv0) {
     /* Wire tab ids → screen modules (order must match TabId enum). */
     screen_time_register(&app->screens[TAB_TIME]);
     screen_cal_register(&app->screens[TAB_CAL]);
-    screen_journal_register(&app->screens[TAB_JOURNAL]);
     screen_notes_register(&app->screens[TAB_NOTES]);
     screen_quests_register(&app->screens[TAB_QUESTS]);
     screen_play_register(&app->screens[TAB_PLAY]);
+    screen_util_register(&app->screens[TAB_UTIL]);
     screen_system_register(&app->screens[TAB_SYSTEM]);
+    screen_journal_register(&app->journal);
 
     /* enter() all tabs once so they can load files / cache lists up front. */
     for (int i = 0; i < TAB_COUNT; i++) {
@@ -108,6 +109,7 @@ bool app_init(App *app, const char *argv0) {
 void app_shutdown(App *app) {
     app_save_settings(app);
     timekeep_save(&app->timekeep, &app->storage);
+    if (app->journal_open && app->journal.leave) app->journal.leave(app);
     for (int i = 0; i < TAB_COUNT; i++) {
         if (app->screens[i].leave) app->screens[i].leave(app);
     }
@@ -274,6 +276,7 @@ void app_run(App *app) {
         snprintf(prev_clock, sizeof(prev_clock), "%s", app->status_clock);
         bool prev_vkb = app->vkb.active;
         TabId prev_tab = app->tab;
+        bool prev_journal = app->journal_open;
         TkAlert prev_alert = app->timekeep.alert;
 
         timekeep_tick(&app->timekeep, app->ticks);
@@ -300,34 +303,48 @@ void app_run(App *app) {
                 timekeep_dismiss_alert(&app->timekeep);
                 skip_update = true;
             }
-            /* L/R cycle tabs; skip_update avoids the new tab also eating the press. */
-            if (input_pressed(&app->input, PP_KEY_L)) {
-                app->tab = (TabId)((app->tab + TAB_COUNT - 1) % TAB_COUNT);
-                skip_update = true;
+            /* L/R cycle tabs (journal overlay keeps L/R for day nav). */
+            if (!app->journal_open) {
+                if (input_pressed(&app->input, PP_KEY_L)) {
+                    app->tab = (TabId)((app->tab + TAB_COUNT - 1) % TAB_COUNT);
+                    skip_update = true;
+                }
+                if (input_pressed(&app->input, PP_KEY_R)) {
+                    app->tab = (TabId)((app->tab + 1) % TAB_COUNT);
+                    skip_update = true;
+                }
             }
-            if (input_pressed(&app->input, PP_KEY_R)) {
-                app->tab = (TabId)((app->tab + 1) % TAB_COUNT);
-                skip_update = true;
-            }
-            /* CAL sets this flag + focus_date; we hop to JOURNAL next frame. */
+            /* CAL sets this flag + focus_date; open journal overlay. */
             if (app->open_journal_for_focus) {
                 app->open_journal_for_focus = false;
-                app->tab = TAB_JOURNAL;
+                app->tab = TAB_CAL;
+                if (app->journal.enter) app->journal.enter(app);
+                app->journal_open = true;
             }
-            if (!skip_update && app->screens[app->tab].update)
-                app->screens[app->tab].update(app, dt);
+            if (!skip_update) {
+                if (app->journal_open) {
+                    if (app->journal.update) app->journal.update(app, dt);
+                } else if (app->screens[app->tab].update) {
+                    app->screens[app->tab].update(app, dt);
+                }
+            }
         }
 
         bool anim = app_needs_anim(app);
         bool dirty = force_draw || anim || input_any_edge(&app->input)
             || prev_tab != app->tab
+            || prev_journal != app->journal_open
             || prev_vkb != app->vkb.active
             || prev_alert != app->timekeep.alert
             || strcmp(prev_clock, app->status_clock) != 0;
 
         if (dirty) {
             gfx_begin(&app->gfx);
-            if (app->screens[app->tab].draw) app->screens[app->tab].draw(app);
+            if (app->journal_open) {
+                if (app->journal.draw) app->journal.draw(app);
+            } else if (app->screens[app->tab].draw) {
+                app->screens[app->tab].draw(app);
+            }
             if (app->vkb.active) vkb_draw(&app->gfx, &app->vkb);
             app_draw_status_tick(app);
             gfx_end(&app->gfx);

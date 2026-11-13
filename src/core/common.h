@@ -52,14 +52,15 @@
 #define PP_MAX_GROUPS 16
 #define PP_MAX_GROUP_NAME 32
 
-/* Top-bar tabs, left → right. Order matches ScreenFns registration in app.c. */
+/* Top-bar tabs, left → right. Order matches ScreenFns registration in app.c.
+ * Journal is not a tab — open it from CAL (A on a day). */
 typedef enum {
     TAB_TIME = 0,
     TAB_CAL,
-    TAB_JOURNAL,
     TAB_NOTES,
     TAB_QUESTS,
     TAB_PLAY,
+    TAB_UTIL,
     TAB_SYSTEM,
     TAB_COUNT
 } TabId;

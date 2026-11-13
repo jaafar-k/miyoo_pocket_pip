@@ -24,6 +24,7 @@ SRC := \
 	src/screens/screen_quests.c \
 	src/screens/screen_calc.c \
 	src/screens/screen_play.c \
+	src/screens/screen_util.c \
 	src/screens/screen_system.c
 
 CFLAGS_COMMON := -std=c99 -Wall -Wextra -O2 -Isrc

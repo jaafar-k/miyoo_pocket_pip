@@ -3,7 +3,7 @@
  *
  * Two date spaces exist at once — don't confuse them:
  *   S.view_y/m + S.sel_d  — what the grid is showing (G OR H depending on hijri_view)
- *   app->focus_date       — always Gregorian; shared with JOURNAL
+ *   app->focus_date       — always Gregorian; shared with journal overlay
  *
  * sync_sel_to_focus()  view ← focus   (open CAL on the journal's day)
  * focus_from_sel()     focus ← view   (after moving cursor / changing month)
@@ -182,7 +182,7 @@ static void update(App *app, Uint32 dt) {
         S.jump_field = 0;
         S.jy = S.view_y; S.jm = S.view_m; S.jd = S.sel_d;
     }
-    /* Flag for app.c to switch tab — like navigating to /journal?date=... */
+    /* Flag for app.c to open journal overlay for the focused day. */
     if (input_pressed(&app->input, PP_KEY_A)) {
         focus_from_sel(app);
         app->open_journal_for_focus = true;
@@ -269,10 +269,18 @@ static void draw(App *app) {
             is_today = (S.view_y == hy && S.view_m == hm && d == hd);
         }
         bool has_ev = false;
+        bool is_fast = false;
         if (app->settings.hijri_enabled) {
             int ehm, ehd;
             cell_hijri_md(app, d, &ehm, &ehd);
             has_ev = hijri_day_has_event(ehm, ehd);
+            int gy, gm, gd;
+            if (S.hijri_view)
+                settings_hijri_to_gregorian(&app->settings, S.view_y, S.view_m, d, &gy, &gm, &gd);
+            else {
+                gy = S.view_y; gm = S.view_m; gd = d;
+            }
+            is_fast = hijri_day_is_fasting(&app->settings, gy, gm, gd);
         }
         int box_h = cell_h + 12;
         if (sel) {
@@ -281,8 +289,34 @@ static void draw(App *app) {
         }
         Uint32 colc = sel ? g->colors.accent : (is_today ? g->colors.border : g->colors.text);
         gfx_text_centered(g, x + cw / 2, y, num, colc, 1);
-        if (has_ev)
-            gfx_fill(g, x + cw / 2 - 2, y + cell_h + 1, 4, 3, g->colors.accent);
+        /* Event = accent dot; fasting = small "f" (beside the dot when both). */
+        if (has_ev || is_fast) {
+            int my = y + cell_h + 1;
+            int mx = x + cw / 2;
+            if (has_ev && is_fast) {
+                int saved = g->font_scale, sen = g->en_px, sar = g->ar_px;
+                int fen = sen > 8 ? sen - 4 : (sen > 6 ? sen - 2 : sen);
+                if (fen < 6) fen = 6;
+                gfx_set_fonts(g, 4, fen, sar);
+                int fw = gfx_text_w(g, "f", 1);
+                int gap = 2, dw = 4;
+                int group = dw + gap + fw;
+                int gx = mx - group / 2;
+                gfx_fill(g, gx, my + 1, dw, 3, g->colors.accent);
+                gfx_text(g, gx + dw + gap, my - 1, "f", g->colors.accent, 1);
+                gfx_set_fonts(g, saved, sen, sar);
+            } else if (has_ev) {
+                gfx_fill(g, mx - 2, my, 4, 3, g->colors.accent);
+            } else {
+                int saved = g->font_scale, sen = g->en_px, sar = g->ar_px;
+                int fen = sen > 8 ? sen - 4 : (sen > 6 ? sen - 2 : sen);
+                if (fen < 6) fen = 6;
+                gfx_set_fonts(g, 4, fen, sar);
+                int fw = gfx_text_w(g, "f", 1);
+                gfx_text(g, mx - fw / 2, my - 1, "f", g->colors.accent, 1);
+                gfx_set_fonts(g, saved, sen, sar);
+            }
+        }
     }
 
     /* Footer under grid: prayer times → events.

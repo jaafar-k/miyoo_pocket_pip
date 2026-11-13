@@ -2,7 +2,7 @@
 #define POCKETPIP_HADITH_QUOTES_H
 
 /*
- * Daily quote picker for the TIME screen + browse catalog for PLAY → Hadiths.
+ * Daily quote picker for the TIME screen + browse catalog for UTIL → Hadiths.
  * Quote tables live in hadith_quotes.c (and can be regenerated via
  * tools/gen_hadith_quotes.py). Logic here is deliberately deterministic so
  * the same Gregorian day always shows the same quote.

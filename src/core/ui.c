@@ -7,7 +7,7 @@
 #include "utf8.h"
 
 static const char *TAB_NAMES[TAB_COUNT] = {
-    "TODAY", "CAL", "JRNL", "NOTE", "QUEST", "PLAY", "SYS"
+    "TODAY", "CAL", "NOTE", "QUEST", "PLAY", "UTIL", "SYS"
 };
 
 void ui_draw_tabs(Gfx *g, int tab) {
